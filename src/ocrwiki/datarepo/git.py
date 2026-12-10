@@ -21,7 +21,13 @@ _locks: dict[Path, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
 PUSH_TIMEOUT = 120
-_AUTHOR_RE = re.compile(r"^\s*([^<>]+?)\s*<([^<>\s]+)>\s*$")
+_TRAILER_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
+_URL_CREDS_RE = re.compile(r"(\w+://)[^/@\s]+@")
+
+
+def redact(text: str) -> str:
+    return _URL_CREDS_RE.sub(r"\1***@", text)
+_AUTHOR_RE = re.compile(r"^\s*([^<>\r\n]+?)\s*<([^<>\s]+)>\s*$")
 
 
 def git_lock(path: Path) -> threading.Lock:
@@ -68,6 +74,7 @@ class GitRepo:
     ) -> subprocess.CompletedProcess[str]:
         cmd = ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
         full_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+        full_env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
         try:
             proc = subprocess.run(
                 cmd, cwd=self.path, env=full_env, capture_output=True,
@@ -85,6 +92,9 @@ class GitRepo:
 
     def commit_all(self, message: str, author: str, trailers: dict[str, str] | None = None) -> str:
         name, email = parse_author(author)
+        for key, value in (trailers or {}).items():
+            if not _TRAILER_KEY_RE.match(key) or "\r" in value or "\n" in value:
+                raise ValueError(f"invalid trailer {key!r}")
         self._run("add", "-A")
         if self._run("diff", "--cached", "--quiet", check=False).returncode == 0:
             raise NothingToCommit()
@@ -117,12 +127,12 @@ class GitRepo:
         try:
             proc = self._run("push", "origin", "main", timeout=PUSH_TIMEOUT, check=False)
         except GitError as e:
-            return PushResult(False, e.stderr.strip()[-500:])
+            return PushResult(False, redact(e.stderr.strip())[-500:])
         except OSError as e:
-            return PushResult(False, str(e)[-500:])
+            return PushResult(False, redact(str(e))[-500:])
         if proc.returncode == 0:
             return PushResult(True, None)
-        return PushResult(False, proc.stderr.strip()[-500:] or "push failed")
+        return PushResult(False, redact(proc.stderr.strip())[-500:] or "push failed")
 
     def read_file_at_head(self, path: str) -> str | None:
         proc = self._run("show", f"HEAD:{path}", check=False)
