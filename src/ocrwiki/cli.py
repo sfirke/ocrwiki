@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import sys
 from collections.abc import Sequence
+
+from ocrwiki.appdb import AppDB
+from ocrwiki.auth import AuthError, reset_password, validate_password
+from ocrwiki.config import ConfigError, load_settings
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,5 +26,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "serve":
         raise SystemExit("serve is not implemented yet")
     if args.command == "reset-password":
-        raise SystemExit("reset-password is not implemented yet")
+        return _reset_password(args.username)
+    return 0
+
+
+def _reset_password(username: str) -> int:
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    password = getpass.getpass("New password: ")
+    if getpass.getpass("Confirm password: ") != password:
+        print("Passwords do not match.", file=sys.stderr)
+        return 1
+    db = AppDB(settings.app_db_path)
+    try:
+        db.migrate()
+        validate_password(password)
+        reset_password(db, username, password)
+    except AuthError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+    print("Password reset; all sessions ended.")
     return 0
