@@ -38,7 +38,7 @@ from ocrwiki.proposals.apply import (
     approve,
     keep_document_only,
 )
-from ocrwiki.proposals.changeset import Changeset, build_registry
+from ocrwiki.proposals.changeset import Changeset, PageEdit, build_registry
 from ocrwiki.proposals.checks import CheckError, decide, planned_tree
 from ocrwiki.state import AppState
 from ocrwiki.web.deps import CurrentUser, get_state, record_push, redirect, render
@@ -51,6 +51,7 @@ OPEN_STATUSES = ("working", "ready", "failed")
 IMAGE_EXTS = frozenset({"jpg", "png", "heic", "webp"})
 DEFAULT_CURRENCY = "USD"
 MAX_NAME_CHARS = 200
+MAX_SUMMARY_CHARS = 500
 _AMOUNT = re.compile(r"^-?[0-9]+(\.[0-9]{1,2})?$")
 
 DIRTY = "The data folder has changes made outside the app; commit or discard them first"
@@ -94,9 +95,12 @@ def _ready(state: AppState, pid: int, *statuses: str) -> Proposal:
 
 
 def _not_ready(request: Request, p: Proposal) -> Response:
-    headers = {"HX-Refresh": "true"} if request.headers.get("HX-Request") else {}
+    """A 409 (with ``HX-Refresh``) for HTMX; a plain form post goes back to the
+    proposal, which shows its current status."""
+    if not request.headers.get("HX-Request"):
+        return redirect(request, f"/review/{p.id}")
     return PlainTextResponse(f"Proposal {p.id} is {p.status}; this action is not "
-                             "available", status_code=409, headers=headers)
+                             "available", status_code=409, headers={"HX-Refresh": "true"})
 
 
 def _changeset(p: Proposal) -> Changeset:
@@ -171,16 +175,18 @@ def event_row(state: AppState, e: Event, form: dict[str, str] | None = None,
 
 
 def _event_groups(state: AppState, cs: Changeset, decided: Changeset,
-                  names: dict[str, str]) -> list[dict]:
+                  names: dict[str, str], rows: dict[str, dict] | None = None) -> list[dict]:
     """Events grouped by subject, after the subject decisions (a matched subject's
-    events show under the subject they were matched to)."""
+    events show under the subject they were matched to). ``rows`` replaces the rows
+    of some events (an edit with field errors)."""
     stored = {e.id: e for e in cs.events}
     groups: dict[str, dict] = {}
     for e in decided.events:
         g = groups.setdefault(e.subject, {"id": e.subject,
                                           "name": names.get(e.subject, e.subject),
                                           "rows": []})
-        g["rows"].append(event_row(state, stored.get(e.id, e)))
+        row = (rows or {}).get(e.id) or event_row(state, stored.get(e.id, e))
+        g["rows"].append(row)
     return list(groups.values())
 
 
@@ -222,7 +228,7 @@ def _pages(state: AppState, cs: Changeset, decided: Changeset,
         tree = planned_tree(root, decided, registry, state.ctx.packs)
     except ValueError as exc:
         return [], f"The page changes can't be shown until this is fixed: {exc}"
-    edits = {pe.path: pe.content for pe in cs.page_edits}
+    edits = _stored_edits(cs, decided)
     order = [pe.path for pe in decided.page_edits]
     order += sorted(p for p in tree if p not in order)
     pages = []
@@ -238,8 +244,23 @@ def _pages(state: AppState, cs: Changeset, decided: Changeset,
     return pages, None
 
 
+def _stored_edits(cs: Changeset, decided: Changeset) -> dict[str, PageEdit]:
+    """Planned path → the stored ``PageEdit`` it comes from. Subject decisions drop
+    some edits and move others, keeping their order and content, so the decided
+    edits are matched in order against the stored ones."""
+    out: dict[str, PageEdit] = {}
+    stored = iter(cs.page_edits)
+    for d in decided.page_edits:
+        for pe in stored:
+            if pe.content == d.content and (pe.path == d.path or pe.base_sha256 is None):
+                out[d.path] = pe
+                break
+    return out
+
+
 def _context(state: AppState, p: Proposal, cs: Changeset, *,
-             subject_errors: dict[str, str] | None = None) -> dict[str, Any]:
+             subject_errors: dict[str, str] | None = None,
+             rows: dict[str, dict] | None = None) -> dict[str, Any]:
     ctx = state.ctx
     registry = ctx.registry()
     decided, errors = decide(ctx.root, cs, registry, ctx.packs)
@@ -251,21 +272,22 @@ def _context(state: AppState, p: Proposal, cs: Changeset, *,
         "agent_summary": next((m.get("text") for m in p.chat or []
                                if isinstance(m, dict) and m.get("role") == "agent"), None),
         "new_subjects": _new_subjects(registry, cs, subject_errors or {}),
-        "groups": _event_groups(state, cs, decided, names),
+        "groups": _event_groups(state, cs, decided, names, rows),
         "categories": ctx.packs.categories(),
         "pages": pages,
         "pages_error": pages_error,
         "errors": errors,
-        "blocked": None,
+        "blocked": INVALID_EDIT if any(r["errors"] for r in (rows or {}).values()) else None,
         "action_error": None,
     }
 
 
 def _review_page(request: Request, state: AppState, p: Proposal, *,
-                 action_error: str | None = None, status_code: int = 200) -> Response:
+                 action_error: str | None = None, status_code: int = 200,
+                 rows: dict[str, dict] | None = None) -> Response:
     cs = _changeset(p)
     if p.status == "ready":
-        context = _context(state, p, cs)
+        context = _context(state, p, cs, rows=rows)
     else:
         context = {"p": p, "source": _source(cs), "errors": [], "blocked": None,
                    "agent_summary": None}
@@ -277,11 +299,11 @@ def _fragment(request: Request, state: AppState, pid: int, part: str,
               **extra: Any) -> Response:
     """An HTMX answer: ``part`` of the page plus the out-of-band status block."""
     p = _get(state, pid)
-    context = _context(state, p, _changeset(p), subject_errors=extra.pop("subject_errors",
-                                                                       None))
+    row = extra.get("row")
+    context = _context(state, p, _changeset(p),
+                       subject_errors=extra.pop("subject_errors", None),
+                       rows={row["id"]: row} if row else None)
     context.update(extra, part=part)
-    if context.get("blocked") is None and extra.get("row", {}).get("errors"):
-        context["blocked"] = INVALID_EDIT
     return render(request, "_review_fragment.html", context)
 
 
@@ -379,7 +401,7 @@ def _edit_event(state: AppState, e: Event, form: dict[str, str]
         except ValueError:
             errors["date"] = "Enter a date as YYYY-MM-DD"
     if "summary" in form:
-        summary = form["summary"].strip()
+        summary = " ".join(form["summary"].split())[:MAX_SUMMARY_CHARS]
         if summary:
             data["summary"] = summary
         else:
@@ -434,9 +456,12 @@ def edit_event(
         if updated is not None:
             cs.events[pos] = updated
             _save(state, pid, cs)
-    if not request.headers.get("HX-Request"):
-        return _back(request, pid)
     row = event_row(state, updated or cs.events[pos], form if errors else None, errors)
+    if not request.headers.get("HX-Request"):
+        if errors:
+            return _review_page(request, state, _get(state, pid), status_code=400,
+                                rows={eid: row})
+        return _back(request, pid)
     return _fragment(request, state, pid, "row", row=row)
 
 
@@ -455,7 +480,7 @@ def remove_event(request: Request, pid: int, eid: str, user: CurrentUser) -> Res
         _save(state, pid, cs)
     if not request.headers.get("HX-Request"):
         return _back(request, pid)
-    return _fragment(request, state, pid, "removed")
+    return _fragment(request, state, pid, "events")
 
 
 # -- page edits -----------------------------------------------------------------------
@@ -572,12 +597,14 @@ def reject_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
             p = _ready(state, pid, "ready", "failed")
         except NotReady as exc:
             return _not_ready(request, exc.proposal)
+        # closed first: a failed delete leaves a stray file, never a live proposal
+        # whose upload is gone
+        state.db.update_proposal(pid, status="rejected")
         for r in _changeset(p).raw:
             try:
                 (state.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
             except OSError:
                 log.warning("could not delete staged file %s", r.staged_name, exc_info=True)
-        state.db.update_proposal(pid, status="rejected")
     return redirect(request, "/review")
 
 

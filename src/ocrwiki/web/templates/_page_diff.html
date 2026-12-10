@@ -8,9 +8,9 @@
     <form method="post" action="/review/{{ p.id }}/page"
           hx-post="/review/{{ p.id }}/page" hx-target="#page-changes" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
-      <input type="hidden" name="path" value="{{ pg.path }}">
+      <input type="hidden" name="path" value="{{ pg.edit.path }}">
       <textarea name="content" rows="16" aria-label="Text of {{ pg.path }}">
-{{ pg.edit }}</textarea>
+{{ pg.edit.content }}</textarea>
       <button type="submit">Save text</button>
     </form>
   </details>

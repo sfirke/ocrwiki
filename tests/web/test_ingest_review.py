@@ -174,7 +174,40 @@ def test_upload_too_many_files(web, monkeypatch, pdf_bytes):
     r = web.post("/ingest/files", files=files, data=csrf(web))
     assert r.status_code == 400
     assert "at most 2 files" in r.text
+    # htmx swaps only 2xx answers, so an HTMX request gets the error with a 200
+    r = web.post("/ingest/files", files=files, headers=hx(web))
+    assert r.status_code == 200
+    assert "at most 2 files" in r.text and "<html" not in r.text
     assert state_of(web).db.list_jobs() == []
+
+
+def test_upload_total_size_cap(web, monkeypatch, pdf_bytes):
+    import ocrwiki.web.routes.ingest as ingest_routes
+
+    monkeypatch.setattr(ingest_routes, "MAX_TOTAL_BYTES", len(pdf_bytes) + 10)
+    files = [("files", ("a.pdf", pdf_bytes, "application/pdf")),
+             ("files", ("b.pdf", pdf_bytes + b" ", "application/pdf"))]
+    r = web.post("/ingest/files", files=files, headers=hx(web))
+    assert r.status_code == 200 and "Upload at most 512 MB at a time" in r.text
+    assert state_of(web).db.list_jobs() == []
+
+
+def test_upload_too_many_parts_for_the_form_parser(web):
+    files = [("files", (f"f{i}.pdf", b"x", "application/pdf")) for i in range(1001)]
+    r = web.post("/ingest/files", files=files, headers=hx(web))
+    assert r.status_code == 200
+    assert "The upload could not be read" in r.text and "upload at most 200 files" in r.text
+    r = web.post("/ingest/files", files=files, data=csrf(web))
+    assert r.status_code == 400 and "The upload could not be read" in r.text
+
+
+def test_zero_byte_upload_row(web, pdf_bytes):
+    files = [("files", ("empty.pdf", b"", "application/pdf")),
+             ("files", ("inv.pdf", pdf_bytes, "application/pdf"))]
+    r = web.post("/ingest/files", files=files, headers=hx(web))
+    assert r.status_code == 200
+    assert "empty.pdf" in r.text and "empty file" in r.text and "inv.pdf" in r.text
+    assert len(state_of(web).db.list_jobs()) == 1
 
 
 def test_upload_needs_csrf(web, pdf_bytes):
@@ -229,7 +262,10 @@ def test_failed_proposal_shows_error_and_retry(web, pdf_bytes, run_jobs, fake_pr
 
 def test_retry_only_failed(web, pending_proposal):
     r = web.post(f"/review/{pending_proposal}/retry", data=csrf(web), follow_redirects=False)
-    assert r.status_code == 409
+    assert r.status_code == 303 and r.headers["location"] == f"/review/{pending_proposal}"
+    r = web.post(f"/review/{pending_proposal}/retry", headers=hx(web))
+    assert r.status_code == 409 and r.headers["HX-Refresh"] == "true"
+    assert [j.status for j in state_of(web).db.list_jobs()] == ["done"]
 
 
 # -- review + approve -----------------------------------------------------------------
@@ -261,8 +297,12 @@ def test_upload_then_review_then_approve(web, pdf_bytes, run_jobs, fake_provider
                          capture_output=True, text=True, check=True).stdout
     assert log.splitlines() == ["admin <admin@ocrwiki.local>", "Ingest: inv.pdf"]
     assert (data_dir / "wiki" / "furnace.md").exists()
-    # approved: no more edits
+    # approved: no more edits (a plain post goes back to the proposal; HTMX gets 409)
     r = web.post(f"/review/{pid}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/review/{pid}"
+    assert git_log_count(data_dir) == before + 1
+    eid = cs_of(web, pid).events[0].id
+    r = web.post(f"/review/{pid}/event/{eid}", data={"summary": "x"}, headers=hx(web))
     assert r.status_code == 409
 
 
@@ -389,6 +429,7 @@ def test_remove_event(web, ready_proposal):
     eid = cs_of(web, ready_proposal).events[0].id
     r = web.post(f"/review/{ready_proposal}/event/{eid}/remove", headers=hx(web))
     assert r.status_code == 200 and 'id="proposal-status"' in r.text
+    assert r.text.lstrip().startswith('<section id="events">') and "No events." in r.text
     assert cs_of(web, ready_proposal).events == []
     r = web.post(f"/review/{ready_proposal}/event/{eid}/remove", headers=hx(web))
     assert r.status_code == 404
@@ -492,3 +533,81 @@ def test_image_preview(web, run_jobs, fake_provider):
     h = state_of(web).db.get_proposal(pid).source_ref.removeprefix("sha256:")
     page = web.get(f"/review/{pid}").text
     assert f'<img src="/files/staged/{h}"' in page
+
+
+# -- fix round 1 ----------------------------------------------------------------------
+def test_actions_while_working(web, pdf_bytes, fake_provider, data_dir):
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    pid = proposal_id_from(r)  # no job has run: still working
+    before = git_log_count(data_dir)
+    for action in ("approve", "keep", "reject"):
+        r = web.post(f"/review/{pid}/{action}", data=csrf(web), follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == f"/review/{pid}"
+        r = web.post(f"/review/{pid}/{action}", headers=hx(web))
+        assert r.status_code == 409
+    r = web.post(f"/review/{pid}/page", data={"path": "wiki/x.md", "content": "x"},
+                 headers=hx(web))
+    assert r.status_code == 409
+    assert state_of(web).db.get_proposal(pid).status == "working"
+    assert git_log_count(data_dir) == before
+
+
+def test_invalid_event_edit_without_htmx(web, ready_proposal):
+    eid = cs_of(web, ready_proposal).events[0].id
+    before = state_of(web).db.get_proposal(ready_proposal).changeset_json
+    r = web.post(f"/review/{ready_proposal}/event/{eid}",
+                 data={"amount": "abc", **csrf(web)}, follow_redirects=False)
+    assert r.status_code == 400
+    assert "Enter an amount like 12.50" in r.text and 'value="abc"' in r.text
+    assert "disabled" in approve_button(r.text)
+    assert state_of(web).db.get_proposal(ready_proposal).changeset_json == before
+
+
+def test_event_summary_is_one_capped_line(web, ready_proposal):
+    eid = cs_of(web, ready_proposal).events[0].id
+    r = web.post(f"/review/{ready_proposal}/event/{eid}",
+                 data={"summary": "Tune-up\r\n  and   filter " + "x" * 600}, headers=hx(web))
+    assert r.status_code == 200
+    summary = cs_of(web, ready_proposal).events[0].summary
+    assert summary.startswith("Tune-up and filter x") and len(summary) == 500
+
+
+def test_edit_text_follows_a_moved_page(web, pdf_bytes, run_jobs, fake_provider, data_dir):
+    """A new child of a new subject that is matched elsewhere moves with it; its page
+    stays editable under the stored path."""
+    from ocrwiki.core.model import Subject
+    from ocrwiki.core.registry import Registry
+
+    state = state_of(web)
+    reg = Registry([Subject(id="old-furnace", type="home.appliance", name="Old furnace")])
+    (data_dir / "subjects").mkdir(exist_ok=True)
+    (data_dir / "subjects" / "subjects.yaml").write_text(reg.dump())
+    (data_dir / "wiki").mkdir(exist_ok=True)
+    (data_dir / "wiki" / "old-furnace.md").write_text(
+        state.ctx.packs.render_template("home.appliance", reg.get("old-furnace")))
+    state.ctx.repo.commit_all("Add old furnace", "admin <admin@ocrwiki.local>")
+    script = [
+        reply_tools(tool_use("propose_subject", {
+            "type": "home.appliance", "name": "Furnace", "aliases": None, "parent": None,
+            "fields_json": None})),
+        reply_tools(tool_use("propose_subject", {
+            "type": "home.appliance", "name": "Blower", "aliases": None,
+            "parent": "furnace", "fields_json": None})),
+        reply_tools(tool_use("finish", {"summary": "two subjects"})),
+    ]
+    pid = _upload(web, pdf_bytes, run_jobs, fake_provider, script)
+    assert {pe.path for pe in cs_of(web, pid).page_edits} == {
+        "wiki/furnace.md", "wiki/furnace/blower.md"}
+    web.post(f"/review/{pid}/subject/furnace",
+             data={"decision": "match", "match_to": "old-furnace", **csrf(web)})
+    page = web.get(f"/review/{pid}").text
+    assert "wiki/old-furnace/blower.md" in page
+    assert 'name="path" value="wiki/furnace/blower.md"' in page
+    content = next(pe.content for pe in cs_of(web, pid).page_edits
+                   if pe.path == "wiki/furnace/blower.md")
+    r = web.post(f"/review/{pid}/page",
+                 data={"path": "wiki/furnace/blower.md",
+                       "content": content.replace("# Blower", "# Blower\n\nVariable speed.")},
+                 headers=hx(web))
+    assert r.status_code == 200 and "+Variable speed." in r.text

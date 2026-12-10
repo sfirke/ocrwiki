@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import Response
+from fastapi.routing import APIRoute
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ocrwiki.ingest import MAX_UPLOAD_BYTES, IngestOutcome, accept_files, accept_note
 from ocrwiki.web.deps import CurrentUser, get_state, render
-
-router = APIRouter()
 
 MAX_FILES_PER_UPLOAD = 200
 MAX_TOTAL_BYTES = 512 * 1024 * 1024  # per upload request, all files together
@@ -35,14 +36,42 @@ async def _read_capped(upload: UploadFile, limit: int) -> bytes:
 
 def _results(request: Request, outcomes: list[IngestOutcome], error: str | None = None,
              status_code: int = 200) -> Response:
+    """The results partial (HTMX) or page. An HTMX request always gets a 200, since
+    htmx does not swap error responses and the message would never show."""
+    is_htmx = bool(request.headers.get("HX-Request"))
+    if is_htmx:
+        status_code = 200
     db = get_state(request).db
     rows = []
     for o in outcomes:
         p = db.get_proposal(o.proposal_id) if o.proposal_id is not None else None
         rows.append({"o": o, "batch_id": p.batch_id if p else None})
     context = {"rows": rows, "error": error, "accept": ACCEPT}
-    name = "ingest_results.html" if request.headers.get("HX-Request") else "ingest.html"
+    name = "ingest_results.html" if is_htmx else "ingest.html"
     return render(request, name, context, status_code)
+
+
+class _UploadRoute(APIRoute):
+    """Shows Starlette's own form-parsing 400s (e.g. more than 1000 parts, raised
+    while the CSRF check reads the form) as an upload error, not a bare JSON body."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except StarletteHTTPException as exc:
+                if exc.status_code != 400 or request.method != "POST":
+                    raise
+                error = (f"The upload could not be read ({exc.detail}); upload at most "
+                         f"{MAX_FILES_PER_UPLOAD} files at a time")
+                return await asyncio.to_thread(_results, request, [], error, 400)
+
+        return handle
+
+
+router = APIRouter(route_class=_UploadRoute)
 
 
 @router.get("/ingest")
