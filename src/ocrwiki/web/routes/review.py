@@ -485,6 +485,22 @@ def remove_event(request: Request, pid: int, eid: str, user: CurrentUser) -> Res
 
 
 # -- page edits -----------------------------------------------------------------------
+def _rebase(state: AppState, cs: Changeset, pe: PageEdit) -> None:
+    """Base a page edit the reviewer saved on the page as it is now: the diff they
+    edited against was current page vs. proposed text, so they have seen what the
+    edit overwrites (this clears a stale edit). A new page that subject decisions
+    move elsewhere is left as it is (its diff was shown at the new path)."""
+    ctx = state.ctx
+    decided = cs.apply_subject_decisions(ctx.registry(), ctx.packs)
+    planned = next((path for path, stored in _stored_edits(cs, decided).items()
+                    if stored is pe), pe.path)
+    if planned != pe.path:
+        return
+    f = (ctx.root / pe.path).resolve()
+    on_disk = f.is_relative_to(ctx.root.resolve()) and f.is_file()
+    pe.base_sha256 = hashlib.sha256(f.read_bytes()).hexdigest() if on_disk else None
+
+
 @router.post("/review/{pid}/page")
 def edit_page(
     request: Request, pid: int, user: CurrentUser,
@@ -502,6 +518,7 @@ def edit_page(
         if pe is None:
             raise HTTPException(404, "This proposal does not edit that page")
         pe.content = content.replace("\r\n", "\n").replace("\r", "\n")
+        _rebase(state, cs, pe)
         _save(state, pid, cs)
     if not request.headers.get("HX-Request"):
         return _back(request, pid)
@@ -609,6 +626,23 @@ def reject_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
     return redirect(request, "/review")
 
 
+def _requeue(request: Request, state: AppState, p: Proposal) -> Response:
+    """Run the proposal's job again: it starts over from the source (documents,
+    notes and extraction), dropping the earlier proposal."""
+    cs = _changeset(p)
+    if cs.raw:
+        kind, payload = "ingest", {"hash": cs.raw[0].hash, "ext": cs.raw[0].ext}
+    elif cs.notes:
+        kind, payload = "ingest_note", {"note_id": cs.notes[0].id}
+    else:
+        return _review_page(request, state, p, status_code=409,
+                            action_error="This proposal has no document to retry")
+    with state.db.transaction():
+        state.db.update_proposal(p.id, status="working", error=None)
+        state.db.enqueue_job(kind, payload, p.id, p.batch_id)
+    return redirect(request, "/review")
+
+
 @router.post("/review/{pid}/retry")
 def retry_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
     state = get_state(request)
@@ -617,16 +651,21 @@ def retry_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
             p = _ready(state, pid, "failed")
         except NotReady as exc:
             return _not_ready(request, exc.proposal)
-        cs = _changeset(p)
-        if cs.raw:
-            kind, payload = "ingest", {"hash": cs.raw[0].hash, "ext": cs.raw[0].ext}
-        elif cs.notes:
-            kind, payload = "ingest_note", {"note_id": cs.notes[0].id}
-        else:
+        return _requeue(request, state, p)
+
+
+@router.post("/review/{pid}/rerun")
+def rerun_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
+    """Re-run a ready proposal whose page edits went stale (another approval changed
+    the pages it edits)."""
+    state = get_state(request)
+    with _proposal_lock(pid):
+        try:
+            p = _ready(state, pid)
+        except NotReady as exc:
+            return _not_ready(request, exc.proposal)
+        if not any(e.code == "stale" for e in _check(state, _changeset(p))):
             return _review_page(request, state, p, status_code=409,
-                                action_error="This proposal has no document to retry")
-        with state.db.transaction():
-            state.db.update_proposal(pid, status="working", error=None)
-            state.db.enqueue_job(kind, payload, pid, p.batch_id)
-    return redirect(request, "/review")
+                                action_error="Nothing in this proposal is out of date")
+        return _requeue(request, state, p)
 

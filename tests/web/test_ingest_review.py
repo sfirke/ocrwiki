@@ -620,3 +620,77 @@ def test_inline_amount_is_capped_at_twelve_digits(web, ready_proposal, amount, o
                  headers=hx(web))
     assert r.status_code == 200
     assert ("Enter an amount like 12.50" in r.text) is not ok
+
+
+# -- stale page edits ------------------------------------------------------------------
+def _two_notes_editing_one_page(web, run_jobs, fake_provider, data_dir) -> tuple[int, int, str]:
+    """Two ready proposals (from notes) that both edit the committed wiki/old-furnace.md."""
+    from ocrwiki.core.model import Subject
+    from ocrwiki.core.registry import Registry
+
+    state = state_of(web)
+    reg = Registry([Subject(id="old-furnace", type="home.appliance", name="Old furnace")])
+    (data_dir / "subjects").mkdir(exist_ok=True)
+    (data_dir / "subjects" / "subjects.yaml").write_text(reg.dump())
+    (data_dir / "wiki").mkdir(exist_ok=True)
+    page = state.ctx.packs.render_template("home.appliance", reg.get("old-furnace"))
+    (data_dir / "wiki" / "old-furnace.md").write_text(page)
+    state.ctx.repo.commit_all("Add old furnace", "admin <admin@ocrwiki.local>")
+    pids = []
+    for line in ("Filter changed in March.", "Thermostat replaced."):
+        fake_provider.script += [
+            reply_tools(tool_use("propose_page_edit", {
+                "path": "wiki/old-furnace.md",
+                "content": page.replace("# Old furnace", f"# Old furnace\n\n{line}")})),
+            reply_tools(tool_use("finish", {"summary": line})),
+        ]
+        r = web.post("/ingest/note", data={"text": line, **csrf(web)})
+        pids.append(proposal_id_from(r))
+        assert run_jobs() == 1
+    for pid in pids:
+        assert state.db.get_proposal(pid).status == "ready", state.db.get_proposal(pid).error
+    return pids[0], pids[1], page
+
+
+def test_saving_a_stale_page_edit_rebases_it(web, run_jobs, fake_provider, data_dir):
+    first, second, _ = _two_notes_editing_one_page(web, run_jobs, fake_provider, data_dir)
+    r = web.post(f"/review/{first}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303, r.text
+    page = web.get(f"/review/{second}").text
+    assert "has changed since it was read" in page
+    assert "disabled" in approve_button(page)
+    assert f'action="/review/{second}/rerun"' in page
+
+    current = (data_dir / "wiki" / "old-furnace.md").read_text()
+    assert "Filter changed in March." in current
+    merged = current.replace("Filter changed in March.",
+                             "Filter changed in March.\n\nThermostat replaced.")
+    r = web.post(f"/review/{second}/page",
+                 data={"path": "wiki/old-furnace.md", "content": merged}, headers=hx(web))
+    assert r.status_code == 200
+    assert "has changed since it was read" not in r.text
+    assert "disabled" not in approve_button(r.text)
+    r = web.post(f"/review/{second}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303, r.text
+    final = (data_dir / "wiki" / "old-furnace.md").read_text()
+    assert "Filter changed in March." in final and "Thermostat replaced." in final
+
+
+def test_rerun_a_stale_proposal(web, run_jobs, fake_provider, data_dir):
+    first, second, _ = _two_notes_editing_one_page(web, run_jobs, fake_provider, data_dir)
+    # nothing stale yet: re-run is not offered
+    r = web.post(f"/review/{second}/rerun", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+    assert state_of(web).db.get_proposal(second).status == "ready"
+    web.post(f"/review/{first}/approve", data=csrf(web), follow_redirects=False)
+    r = web.post(f"/review/{second}/rerun", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    p = state_of(web).db.get_proposal(second)
+    assert p.status == "working" and p.error is None
+    jobs = [j for j in state_of(web).db.list_jobs() if j.proposal_id == second]
+    assert [j.status for j in jobs] == ["done", "queued"]
+    assert jobs[-1].kind == "ingest_note"
+    fake_provider.script += [reply_tools(tool_use("finish", {"summary": "nothing to add"}))]
+    assert run_jobs() == 1
+    p = state_of(web).db.get_proposal(second)
+    assert p.status == "ready" and cs_of(web, second).page_edits == []

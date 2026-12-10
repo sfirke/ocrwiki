@@ -15,6 +15,12 @@
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <button type="submit" name="action" value="approve"{% if errors or blocked %} disabled{% endif %}>Approve</button>
     </form>
+    {% if errors | selectattr("code", "equalto", "stale") | list %}
+    <form method="post" action="/review/{{ p.id }}/rerun">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Re-run</button>
+    </form>
+    {% endif %}
     <form method="post" action="/review/{{ p.id }}/keep">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <button type="submit" name="action" value="keep">Keep document only</button>
