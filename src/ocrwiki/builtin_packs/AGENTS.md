@@ -32,7 +32,7 @@ Every subject page has a generated section delimited by two marker lines:
   regenerates it from the events. Keep both markers, each on its own line.
 - Write prose only outside the markers: an overview, how things are configured, advice,
   lessons learned, open questions.
-- Never restate ledger facts in prose. Dates, amounts, odometer or meter readings and
+- Never restate ledger facts in prose. Dates, amounts, meter readings and
   anything else an event records belong in the event, not in the text. If you need to refer
   to an event, say what matters in words ("replaced after the second failure") and let the
   ledger carry the numbers.
@@ -54,7 +54,7 @@ and `note:<ulid>` for a note. An event must cite at least one source.
 
 Before proposing a new subject, search the registry.
 
-1. Match by name, then aliases, then fields (serial numbers, identifiers, addresses, model).
+1. Match by name, then aliases, then fields (identifiers, addresses, model numbers).
    Ignore case, punctuation and small wording differences.
 2. Use an existing subject whenever one plausibly matches. If a document mentions a
    different name for a known subject, reuse the subject and suggest the new name as an alias.

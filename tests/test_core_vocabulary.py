@@ -24,3 +24,8 @@ def test_core_never_mentions_pack_vocabulary():
             if PATTERN.search(line):
                 offenders.append(f"{f.relative_to(SRC)}:{n}: {line.strip()}")
     assert offenders == []
+
+
+def test_guard_is_not_vacuous():
+    assert PATTERN.search("a Vehicle")
+    assert any(f.suffix == ".py" for f in _files())

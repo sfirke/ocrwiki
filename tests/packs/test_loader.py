@@ -1,10 +1,11 @@
+import re
 import shutil
 
 import pytest
 from helpers import make_event
 
 from ocrwiki.core.model import Subject
-from ocrwiki.packs.loader import BUILTIN_PACKS_DIR, PackError, PackSet, load_pack
+from ocrwiki.packs.loader import _SOURCE_PATTERN, BUILTIN_PACKS_DIR, PackError, PackSet, load_pack
 
 
 def copy_builtins(dest):
@@ -169,3 +170,19 @@ def test_builtin_dir_is_inside_package():
 
     assert BUILTIN_PACKS_DIR.is_relative_to(__import__("pathlib").Path(ocrwiki.__file__).parent)
     assert (BUILTIN_PACKS_DIR / "AGENTS.md").is_file()
+
+
+@pytest.mark.parametrize("cost", [
+    {"amount": "49.99\n", "currency": "USD"},
+    {"amount": "\u0661\u0662", "currency": "USD"},
+    {"amount": "49.99", "currency": "USD\n"},
+])
+def test_money_rejects_newline_and_unicode_digits(builtin_packs, registry, cost):
+    e = make_event(kind="vehicle.service", fields={"cost": cost})
+    assert builtin_packs.validate_event(e, registry)
+
+
+def test_source_pattern_rejects_trailing_newline():
+    ref = "note:" + "0" * 26
+    assert re.search(_SOURCE_PATTERN, ref)
+    assert not re.search(_SOURCE_PATTERN, ref + "\n")

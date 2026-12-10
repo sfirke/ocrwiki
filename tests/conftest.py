@@ -29,10 +29,12 @@ def registry() -> Registry:
         Subject(id="car", type="vehicle.vehicle", name="Car"),
         Subject(id="joes-garage", type="vehicle.shop", name="Joe's Garage"),
         Subject(id="home", type="home.property", name="Home"),
-        Subject(id="furnace", type="home.appliance", name="Furnace", parent="home"),
     ])
 
 
 @pytest.fixture
 def registry_with_furnace(registry) -> Registry:
-    return registry
+    return Registry([
+        *registry.subjects,
+        Subject(id="furnace", type="home.appliance", name="Furnace", parent="home"),
+    ])

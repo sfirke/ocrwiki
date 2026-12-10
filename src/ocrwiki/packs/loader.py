@@ -22,7 +22,7 @@ LEDGER_END = "<!-- ledger:end -->"
 NOTE_KIND = "note"
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-_SOURCE_PATTERN = r"^(sha256:[0-9a-f]{64}|note:[0-9A-HJKMNP-TV-Z]{26})$"
+_SOURCE_PATTERN = r"^(sha256:[0-9a-f]{64}|note:[0-9A-HJKMNP-TV-Z]{26})\Z"
 _X_TYPES = {"money", "date", "quantity", "reference", "file"}
 
 
@@ -90,8 +90,8 @@ def _expand(spec: Any, pack: str, where: str, own_types: set[str]) -> dict[str, 
         return {
             "type": "object",
             "properties": {
-                "amount": {"type": "string", "pattern": r"^-?\d+(\.\d{1,2})?$"},
-                "currency": {"type": "string", "pattern": r"^[A-Z]{3}$"},
+                "amount": {"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]{1,2})?\Z"},
+                "currency": {"type": "string", "pattern": r"^[A-Z]{3}\Z"},
             },
             "required": ["amount", "currency"],
             "additionalProperties": False,
