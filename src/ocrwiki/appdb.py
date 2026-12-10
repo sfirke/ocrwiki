@@ -51,6 +51,7 @@ CREATE TABLE proposals (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE INDEX proposals_source ON proposals(source_ref, status);
 CREATE TABLE jobs (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -406,6 +407,15 @@ class AppDB:
             f"UPDATE proposals SET {', '.join(sets)} WHERE id=? RETURNING *", tuple(params)
         )
         return _proposal(rows[0]) if rows else None
+
+    def find_open_proposal(self, source_ref: str) -> Proposal | None:
+        """The oldest open (working, ready or failed) proposal for a source ref."""
+        row = self._one(
+            "SELECT * FROM proposals WHERE source_ref=? AND status IN"
+            " ('working','ready','failed') ORDER BY id LIMIT 1",
+            (source_ref,),
+        )
+        return _proposal(row) if row else None
 
     def list_proposals(
         self, status: str | None = None, batch_id: int | None = None

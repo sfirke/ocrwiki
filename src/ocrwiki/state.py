@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ocrwiki.ai.provider import Provider
 from ocrwiki.appdb import AppDB
@@ -23,6 +24,9 @@ class AppState:
     db: AppDB
     ctx: RepoContext
     provider_factory: Callable[[], Provider]
+    # held while a job runs (ocrwiki.jobs.run_job): one job at a time per process
+    job_lock: threading.Lock = field(default_factory=threading.Lock, repr=False,
+                                     compare=False)
 
     def startup_recovery(self) -> None:
         """Undo or finish an approval a crash interrupted, then requeue jobs that were

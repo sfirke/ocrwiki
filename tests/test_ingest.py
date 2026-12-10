@@ -116,3 +116,39 @@ def test_blank_note_is_rejected(app, text):
     o = accept_note(app, text)
     assert o.status == "rejected" and "empty" in o.message
     assert app.db.list_jobs() == [] and app.db.list_proposals() == []
+
+
+def test_staging_error_rejects_that_file(app, pdf_bytes, monkeypatch):
+    import ocrwiki.ingest as ingest_mod
+
+    real = ingest_mod._stage
+
+    def flaky(staging, name, data):
+        if name.endswith(".pdf"):
+            raise OSError("No space left on device")
+        return real(staging, name, data)
+
+    monkeypatch.setattr(ingest_mod, "_stage", flaky)
+    a, b = accept_files(app, [("a.pdf", pdf_bytes), ("b.png", PNG)], None)
+    assert a.status == "rejected" and a.message == "could not store the file"
+    assert b.status == "queued"
+    assert [j.proposal_id for j in app.db.list_jobs()] == [b.proposal_id]
+
+
+def test_db_failure_removes_this_uploads_staged_files(app, pdf_bytes, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(app.db, "enqueue_job", broken)
+    with pytest.raises(RuntimeError):
+        accept_files(app, [("a.pdf", pdf_bytes), ("b.png", PNG)], None)
+    assert list(app.settings.staging_dir.iterdir()) == []
+    assert app.db.list_proposals() == []
+
+
+def test_find_open_proposal(app, pdf_bytes):
+    [o] = accept_files(app, [("a.pdf", pdf_bytes)], None)
+    ref = f"sha256:{sha(pdf_bytes)}"
+    assert app.db.find_open_proposal(ref).id == o.proposal_id
+    app.db.update_proposal(o.proposal_id, status="approved")
+    assert app.db.find_open_proposal(ref) is None

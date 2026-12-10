@@ -74,26 +74,37 @@ class JobRun:
         p = self.proposal()
         return Changeset.model_validate_json(p.changeset_json or "{}")
 
-    def save(self, **fields) -> None:
-        """Update the job's proposal unless the reviewer has closed it meanwhile."""
+    def save(self, **fields) -> bool:
+        """Update the job's proposal unless the reviewer has closed it meanwhile.
+        Call inside ``db.transaction()`` so the check and the write are one step."""
         p = self.proposal()
         if p.status in CLOSED_STATUSES:
             log.info("proposal %s is %s; not storing job %s's result",
                      p.id, p.status, self.job.id)
-            return
+            return False
         self.app.db.update_proposal(p.id, **fields)
+        return True
+
+
+def _base_changeset(cs: Changeset) -> Changeset:
+    """The source part of a changeset (documents, notes, extraction) without any earlier
+    agent output, so a job that is run again proposes from scratch."""
+    return Changeset(raw=cs.raw, notes=cs.notes, extracted=cs.extracted).model_copy(deep=True)
 
 
 def _save_outcome(run: JobRun, cs: Changeset, outcome: AgentOutcome) -> None:
+    """Store the agent's result and finish the job, atomically."""
     chat = [{"role": "agent", "text": outcome.summary}] if outcome.summary else []
-    run.save(
-        changeset_json=cs.model_dump_json(),
-        agent_messages=msgs_to_json(outcome.messages),
-        check_errors=[e.model_dump(mode="json") for e in outcome.check_errors],
-        chat=chat,
-        status="ready",
-        error=None,
-    )
+    with run.app.db.transaction():
+        run.save(
+            changeset_json=cs.model_dump_json(),
+            agent_messages=msgs_to_json(outcome.messages),
+            check_errors=[e.model_dump(mode="json") for e in outcome.check_errors],
+            chat=chat,
+            status="ready",
+            error=None,
+        )
+        run.app.db.finish_job(run.job.id)
 
 
 def _ingest(run: JobRun) -> None:
@@ -112,9 +123,10 @@ def _ingest(run: JobRun) -> None:
         extracted = extract(run.provider, app.settings, app.ctx.packs, path, raw.ext,
                             run.usage_cb)
         cs = cs.model_copy(update={"extracted": [*cs.extracted, extracted]})
-        run.save(changeset_json=cs.model_dump_json())
+        with app.db.transaction():
+            run.save(changeset_json=cs.model_dump_json())
     run.phase = "write"
-    tctx = ToolContext(ctx=app.ctx, cs=cs.model_copy(deep=True), source_refs=[raw.ref])
+    tctx = ToolContext(ctx=app.ctx, cs=_base_changeset(cs), source_refs=[raw.ref])
     outcome = run_propose(run.provider, app.settings, tctx, extracted, None, run.usage_cb)
     _save_outcome(run, tctx.cs, outcome)
 
@@ -126,7 +138,7 @@ def _ingest_note(run: JobRun) -> None:
     if note is None:
         raise JobError(f"the proposal has no note {note_id}")
     run.phase = "write"
-    tctx = ToolContext(ctx=run.app.ctx, cs=cs.model_copy(deep=True), source_refs=[note.ref])
+    tctx = ToolContext(ctx=run.app.ctx, cs=_base_changeset(cs), source_refs=[note.ref])
     outcome = run_propose(run.provider, run.app.settings, tctx, None, note, run.usage_cb)
     _save_outcome(run, tctx.cs, outcome)
 
@@ -150,31 +162,45 @@ def _error_message(run: JobRun, exc: Exception) -> str:
 
 
 def run_job(app: AppState, job: Job) -> None:
-    """Run one claimed job to the end and record the result. Never raises."""
+    """Run one claimed job to the end and record the result. Never raises.
+
+    The result (proposal + job status) is written in one transaction, so a crash
+    leaves either both or neither; a job requeued after a crash is simply run again
+    (handlers start from the source part of the changeset, so a re-run is idempotent).
+    """
+    with app.job_lock:
+        _run_job(app, job)
+
+
+def _run_job(app: AppState, job: Job) -> None:
     run = JobRun(app, job)
     try:
         handler = HANDLERS.get(job.kind)
         if handler is None:
             raise JobError(f"unknown job kind {job.kind!r}")
-        handler(run)
+        handler(run)  # normally finishes the job itself, with its result
+        with app.db.transaction():
+            current = app.db.get_job(job.id)
+            if current is not None and current.status == "running":
+                app.db.finish_job(job.id)
+        return
     except Exception as exc:
         message = _error_message(run, exc)
-        log.warning("job %s (%s) failed: %s", job.id, job.kind, message)
-        try:
-            app.db.fail_job(job.id, message)
-            if job.proposal_id is not None:
-                run.save(status="failed", error=message)
-        except Exception:
-            log.exception("could not record the failure of job %s", job.id)
-        return
+    log.warning("job %s (%s) failed: %s", job.id, job.kind, message)
     try:
-        app.db.finish_job(job.id)
+        with app.db.transaction():
+            app.db.fail_job(job.id, message)
+            if job.proposal_id is not None and app.db.get_proposal(job.proposal_id):
+                run.save(status="failed", error=message)
     except Exception:
-        log.exception("could not mark job %s done", job.id)
+        log.exception("could not record the failure of job %s", job.id)
 
 
 def run_pending_jobs(app: AppState) -> int:
-    """Run queued jobs in this thread until none is left; returns how many ran."""
+    """Run queued jobs in this thread until none is left; returns how many ran.
+
+    For tests (and scripts) only: never call it while a ``JobRunner`` is live.
+    """
     n = 0
     while (job := app.db.claim_next_job()) is not None:
         run_job(app, job)
@@ -193,6 +219,9 @@ class JobRunner:
         Must be called with an event loop running."""
         if self._task is not None:
             return
+        if self.app.job_lock.locked():
+            raise RuntimeError("a job from a stopped runner is still running")
+        # runs before the web app serves requests, so nothing else is using the queue
         self.app.startup_recovery()
         self._task = asyncio.get_running_loop().create_task(self._loop(), name="job-runner")
 
@@ -207,7 +236,7 @@ class JobRunner:
             await task
 
     async def run_one(self) -> bool:
-        job = self.app.db.claim_next_job()
+        job = await asyncio.to_thread(self.app.db.claim_next_job)
         if job is None:
             return False
         await asyncio.to_thread(run_job, self.app, job)

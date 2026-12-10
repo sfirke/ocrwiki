@@ -258,3 +258,61 @@ def test_startup_recovery_without_marker_is_a_noop(app):
     pid = app.db.create_proposal("x", status="ready").id
     app.startup_recovery()  # garden repo has no marker (and no git)
     assert app.db.get_proposal(pid).status == "ready"
+
+
+def test_requeued_job_reruns_idempotently(app, fake_provider, pdf_bytes):
+    fake_provider.script += [FIELDS, *agent_script()]
+    pid = upload(app, pdf_bytes)
+    run_pending_jobs(app)
+    [job] = app.db.list_jobs()
+    assert app.db.get_proposal(pid).status == "ready" and len(cs_of(app, pid).events) == 1
+    # a crash after the work but as if the job had never been finished
+    app.db._exec("UPDATE jobs SET status='running' WHERE id=?", (job.id,))
+    app.startup_recovery()
+    fake_provider.calls.clear()
+    fake_provider.script += agent_script()
+    run_pending_jobs(app)
+    cs = cs_of(app, pid)
+    assert len(cs.events) == 1 and len(cs.extracted) == 1
+    assert [c["method"] for c in fake_provider.calls] == ["chat", "chat"]
+    assert app.db.get_job(job.id).status == "done"
+
+
+def test_result_and_job_status_are_written_together(app, fake_provider, pdf_bytes,
+                                                     monkeypatch):
+    fake_provider.script += [FIELDS, *agent_script()]
+    pid = upload(app, pdf_bytes)
+
+    def broken(job_id):
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(app.db, "finish_job", broken)
+    run_pending_jobs(app)
+    p = app.db.get_proposal(pid)
+    assert p.status == "failed" and "disk I/O error" in p.error
+    assert cs_of(app, pid).events == []  # the agent's result was rolled back
+    assert len(cs_of(app, pid).extracted) == 1
+
+
+def test_failure_is_recorded_all_or_nothing(app, fake_provider, pdf_bytes, monkeypatch):
+    fake_provider.script += [ProviderRefused("no")]
+    pid = upload(app, pdf_bytes)
+    real = app.db.update_proposal
+
+    def broken(proposal_id, **fields):
+        if fields.get("status") == "failed":
+            raise RuntimeError("disk I/O error")
+        return real(proposal_id, **fields)
+
+    monkeypatch.setattr(app.db, "update_proposal", broken)
+    run_pending_jobs(app)
+    [job] = app.db.list_jobs()
+    assert job.status == "running" and job.error is None  # requeued at the next start
+    assert app.db.get_proposal(pid).status == "working"
+
+
+@pytest.mark.anyio
+async def test_start_refuses_while_a_job_is_still_running(app):
+    with app.job_lock:
+        with pytest.raises(RuntimeError, match="still running"):
+            JobRunner(app).start()

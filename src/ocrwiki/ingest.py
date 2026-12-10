@@ -7,6 +7,7 @@ never an exception and never a job.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 import threading
@@ -20,10 +21,11 @@ from ocrwiki.core.model import new_ulid
 from ocrwiki.proposals.changeset import Changeset, NoteFile, RawFile
 from ocrwiki.state import AppState
 
+log = logging.getLogger(__name__)
+
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_TITLE_CHARS = 200
 UNSUPPORTED = "unsupported type (PDF, JPEG, PNG, HEIC or WebP)"
-OPEN_STATUSES = ("working", "ready", "failed")
 
 # one upload at a time per process: the duplicate check and the proposal it leads to
 # must not interleave with another upload of the same file
@@ -71,11 +73,8 @@ def _known(app: AppState, h: str) -> str | None:
     committed = sorted((app.ctx.root / "raw").glob(f"{h}.*"))
     if committed:
         return f"raw/{committed[0].name}"
-    ref = f"sha256:{h}"
-    for p in app.db.list_proposals():
-        if p.status in OPEN_STATUSES and p.source_ref == ref:
-            return f"proposal {p.id}"
-    return None
+    p = app.db.find_open_proposal(f"sha256:{h}")
+    return f"proposal {p.id}" if p is not None else None
 
 
 def accept_files(
@@ -106,23 +105,39 @@ def accept_files(
             if existing is not None:
                 done("duplicate", f"already uploaded ({existing})", existing)
                 continue
-            seen[h] = f"{title}, earlier in this upload"
             raw = RawFile(hash=h, ext=ext, staged_name=f"{h}.{ext}")
-            _stage(app.settings.staging_dir, raw.staged_name, data)
+            try:
+                _stage(app.settings.staging_dir, raw.staged_name, data)
+            except OSError:
+                log.exception("could not stage upload %r", title)
+                done("rejected", "could not store the file")
+                continue
+            seen[h] = f"{title}, earlier in this upload"
             accepted.append((len(outcomes), title, raw))
             outcomes.append(None)
 
         if accepted:
-            with app.db.transaction():
-                batch_id = app.db.create_batch(batch_label) if len(accepted) > 1 else None
-                for i, title, raw in accepted:
-                    cs = Changeset(raw=[raw])
-                    p = app.db.create_proposal(title, raw.ref, batch_id=batch_id,
-                                               changeset_json=cs.model_dump_json())
-                    app.db.enqueue_job("ingest", {"hash": raw.hash, "ext": raw.ext},
-                                       p.id, batch_id)
-                    outcomes[i] = IngestOutcome(title, "queued", "queued", p.id)
+            try:
+                _create_proposals(app, accepted, batch_label, outcomes)
+            except BaseException:
+                for _, _, raw in accepted:  # no proposal points at them
+                    (app.settings.staging_dir / raw.staged_name).unlink(missing_ok=True)
+                raise
         return [o for o in outcomes if o is not None]
+
+
+def _create_proposals(app: AppState, accepted: list[tuple[int, str, RawFile]],
+                      batch_label: str | None, outcomes: list[IngestOutcome | None]) -> None:
+    """One transaction: the batch (for more than one file), proposals and jobs."""
+    with app.db.transaction():
+        batch_id = app.db.create_batch(batch_label) if len(accepted) > 1 else None
+        for i, title, raw in accepted:
+            cs = Changeset(raw=[raw])
+            p = app.db.create_proposal(title, raw.ref, batch_id=batch_id,
+                                       changeset_json=cs.model_dump_json())
+            app.db.enqueue_job("ingest", {"hash": raw.hash, "ext": raw.ext},
+                               p.id, batch_id)
+            outcomes[i] = IngestOutcome(title, "queued", "queued", p.id)
 
 
 def accept_note(app: AppState, text: str) -> IngestOutcome:
