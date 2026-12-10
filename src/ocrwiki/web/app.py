@@ -1,0 +1,145 @@
+"""The FastAPI app: startup (repo, packs, index, app.db, job runner), security headers,
+static files and the routes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from ocrwiki.ai.provider import Provider, provider_for
+from ocrwiki.appdb import AppDB
+from ocrwiki.auth import LoginLimiter, ensure_setup_token
+from ocrwiki.config import Settings
+from ocrwiki.datarepo.bootstrap import bootstrap
+from ocrwiki.index import Index
+from ocrwiki.jobs import JobRunner
+from ocrwiki.proposals.apply import RepoContext
+from ocrwiki.state import AppState
+from ocrwiki.web.deps import (
+    CurrentUser,
+    LoginRequired,
+    csrf_protect,
+    load_packs,
+    rebuild_index,
+    redirect,
+    render,
+)
+from ocrwiki.web.routes import auth
+
+log = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).parent / "static"
+SHUTDOWN_JOB_WAIT_S = 10
+CSP = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": CSP,
+}
+
+
+class SecurityHeaders:
+    """Adds SECURITY_HEADERS to every HTTP response (static files and errors too)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers[name] = value
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def create_app(
+    settings: Settings, provider_factory: Callable[[], Provider] | None = None
+) -> FastAPI:
+    """Build the app. The provider factory is called per job, so a missing API key
+    fails jobs, not startup."""
+    factory = provider_factory or (lambda: provider_for(settings))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        repo = bootstrap(settings)
+        packs = load_packs(app, settings)
+        index = Index(settings.index_db_path)
+        rebuild_index(index, settings.data_dir, packs)
+        db = AppDB(settings.app_db_path)
+        db.migrate()
+        ctx = RepoContext(repo=repo, settings=settings, packs=packs, index=index)
+        state = AppState(settings=settings, db=db, ctx=ctx, provider_factory=factory)
+        app.state.ocr = state
+        state.startup_recovery()
+        token = ensure_setup_token(db)
+        if token:
+            log.warning("Setup token: %s  (open /setup)", token)
+        runner = JobRunner(state)
+        app.state.runner = runner
+        runner.start()
+        try:
+            yield
+        finally:
+            await runner.stop()
+            await _close_db_when_idle(state)
+
+    app = FastAPI(
+        lifespan=lifespan,
+        dependencies=[Depends(csrf_protect)],
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.login_limiter = LoginLimiter()
+    app.state.pack_errors = []
+    app.add_middleware(SecurityHeaders)
+
+    @app.exception_handler(LoginRequired)
+    async def _login_required(request: Request, exc: LoginRequired) -> Response:
+        return redirect(request, exc.location)
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.include_router(auth.router)
+
+    @app.get("/healthz", response_class=PlainTextResponse)
+    def healthz() -> str:
+        return "ok"
+
+    @app.get("/")
+    def home(request: Request, user: CurrentUser) -> Response:
+        return render(request, "home.html")
+
+    return app
+
+
+async def _close_db_when_idle(state: AppState) -> None:
+    """Close app.db once no job thread is writing to it; if a job is still running
+    after a short wait, leave the connection open for that thread."""
+    got = await asyncio.to_thread(state.job_lock.acquire, True, SHUTDOWN_JOB_WAIT_S)
+    if not got:
+        log.warning("a job is still running at shutdown; it will be requeued at next start")
+        return
+    try:
+        state.db.close()
+    finally:
+        state.job_lock.release()

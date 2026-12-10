@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
+  <title>{% block title %}ocrwiki{% endblock %}</title>
+  <link rel="stylesheet" href="/static/pico.classless.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body{% if csrf %} hx-headers='{{ {"X-CSRF-Token": csrf} | tojson }}'{% endif %}>
+  <header>
+    <nav>
+      <ul><li><strong><a href="/">ocrwiki</a></strong></li></ul>
+      {% if user %}
+      <ul>
+        <li><a href="/ingest">Ingest</a></li>
+        <li><a href="/review">Review{% if ready_count %} ({{ ready_count }}){% endif %}</a></li>
+        <li><a href="/subjects">Subjects</a></li>
+        <li><a href="/ledger">Ledger</a></li>
+        <li><a href="/settings">Settings</a></li>
+        <li>
+          <form class="nav-form" method="post" action="/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <button type="submit">Log out</button>
+          </form>
+        </li>
+      </ul>
+      {% endif %}
+    </nav>
+    {% for banner in banners %}
+    <p class="banner" role="alert">{{ banner }}</p>
+    {% endfor %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

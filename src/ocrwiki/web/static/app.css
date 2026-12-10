@@ -1,0 +1,27 @@
+/* ocrwiki styles on top of Pico classless */
+
+.nav-form {
+  margin: 0;
+}
+
+.nav-form button {
+  margin: 0;
+  padding: 0.25rem 0.75rem;
+}
+
+.banner,
+.error {
+  padding: 0.5rem 1rem;
+  border-left: 0.25rem solid #c62828;
+  background: rgba(198, 40, 40, 0.08);
+}
+
+.htmx-indicator {
+  opacity: 0;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+  transition: opacity 200ms ease-in;
+}

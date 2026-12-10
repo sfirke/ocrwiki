@@ -24,9 +24,30 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        raise SystemExit("serve is not implemented yet")
+        return _serve()
     if args.command == "reset-password":
         return _reset_password(args.username)
+    return 0
+
+
+def _serve() -> int:
+    import uvicorn
+
+    from ocrwiki.web.app import create_app
+
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    uvicorn.run(
+        create_app(settings),
+        host="0.0.0.0",
+        port=8000,
+        workers=1,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+    )
     return 0
 
 

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Set up ocrwiki{% endblock %}
+{% block content %}
+<h1>Set up ocrwiki</h1>
+<p>Enter the setup token printed in the server log, then choose the admin account.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/setup">
+  <input type="hidden" name="csrf_token" value="{{ form_token }}">
+  <label>Setup token
+    <input name="token" required autocomplete="off">
+  </label>
+  <label>Username
+    <input name="username" value="{{ username }}" required maxlength="32" autocomplete="username">
+  </label>
+  <label>Password
+    <input type="password" name="password" required minlength="12" autocomplete="new-password">
+  </label>
+  <label>Confirm password
+    <input type="password" name="password_confirm" required minlength="12" autocomplete="new-password">
+  </label>
+  <fieldset>
+    <legend>Packs to enable</legend>
+    {% for pack in packs %}
+    <label>
+      <input type="checkbox" name="packs" value="{{ pack.name }}"{% if pack.name in checked %} checked{% endif %}>
+      {{ pack.name }}: {{ pack.description }}
+    </label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">Create account</button>
+</form>
+{% endblock %}

@@ -417,6 +417,9 @@ class AppDB:
         )
         return _proposal(row) if row else None
 
+    def count_proposals(self, status: str) -> int:
+        return self._one("SELECT COUNT(*) FROM proposals WHERE status=?", (status,))[0]
+
     def list_proposals(
         self, status: str | None = None, batch_id: int | None = None
     ) -> list[Proposal]:

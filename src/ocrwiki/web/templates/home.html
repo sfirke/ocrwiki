@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Welcome, {{ user.username }}</h1>
+<p>Upload a receipt, a PDF or a note, then review what the assistant proposes.</p>
+<ul>
+  <li><a href="/ingest">Ingest</a>: add documents and notes</li>
+  <li><a href="/review">Review</a>: {{ ready_count }} proposal{{ "" if ready_count == 1 else "s" }} ready</li>
+</ul>
+{% endblock %}
