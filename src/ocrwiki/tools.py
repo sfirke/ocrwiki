@@ -16,7 +16,8 @@ import json
 import logging
 import posixpath
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -32,8 +33,9 @@ log = logging.getLogger(__name__)
 
 TOPICS_DIR = "wiki/topics/"
 MAX_PAGE_BYTES = 200_000
-MAX_READ_CHARS = 100_000
-MAX_RESULT_CHARS = 100_000
+# A page that fits the write cap is always read whole (characters <= UTF-8 bytes).
+MAX_READ_CHARS = MAX_PAGE_BYTES
+MAX_RESULT_CHARS = 100_000  # JSON results (lists are shortened to fit)
 MAX_SUBJECTS = 200
 DEFAULT_EVENT_LIMIT = 20
 MAX_EVENT_LIMIT = 100
@@ -50,6 +52,8 @@ class ToolContext:
     ctx: RepoContext
     cs: Changeset
     source_refs: list[str]
+    # pages read_page returned cut short; editing them would lose their tail
+    truncated_reads: set[str] = field(default_factory=set)
 
 
 # ------------------------------------------------------------------ helpers
@@ -88,6 +92,20 @@ def _check_page_path(tctx: ToolContext, path: str) -> str:
     return path
 
 
+def _safe_file(tctx: ToolContext, rel: str) -> Path:
+    """``root / rel``, refusing symlinks on the way and anything resolving outside
+    the repo. ``rel`` must already be a validated, normalised relative path."""
+    root = Path(tctx.ctx.root)
+    cur = root
+    for part in rel.split("/"):
+        cur = cur / part
+        if cur.is_symlink():
+            raise ToolError(f"{rel!r}: symbolic links are not allowed")
+    if not cur.resolve().is_relative_to(root.resolve()):
+        raise ToolError(f"{rel!r} resolves outside the repository")
+    return cur
+
+
 def _parse_json_object(text: str | None, what: str) -> dict[str, Any]:
     if text is None or text.strip() == "":
         return {}
@@ -117,7 +135,10 @@ def _check_event(tctx: ToolContext, e: Event) -> None:
 def _committed_event(tctx: ToolContext, event_id: str) -> Event | None:
     if len(event_id) != 26 or not set(event_id) <= _ULID_CHARS:
         return None
-    path = tctx.ctx.root / event_path(event_id)
+    try:
+        path = _safe_file(tctx, event_path(event_id))
+    except ToolError:
+        return None
     if not path.is_file():
         return None
     try:
@@ -146,7 +167,10 @@ def list_subjects(tctx: ToolContext, query: str | None = "") -> list[dict]:
     reg = _planned_registry(tctx)
     new = _new_ids(tctx)
     subjects = reg.find(query) if query and query.strip() else reg.subjects
-    return [_subject_dict(s, reg, s.id in new) for s in subjects[:MAX_SUBJECTS]]
+    out: list[dict] = [_subject_dict(s, reg, s.id in new) for s in subjects[:MAX_SUBJECTS]]
+    if len(subjects) > MAX_SUBJECTS:
+        out.append(_more(len(subjects) - MAX_SUBJECTS, "narrow the query"))
+    return out
 
 
 def read_page(tctx: ToolContext, path: str) -> str:
@@ -155,12 +179,14 @@ def read_page(tctx: ToolContext, path: str) -> str:
     if edit is not None:
         text = edit.content
     else:
-        f = tctx.ctx.root / path
+        f = _safe_file(tctx, path)
         if not f.is_file():
             raise ToolError("no such page")
         text = f.read_text(encoding="utf-8", errors="replace")
     if len(text) > MAX_READ_CHARS:
-        text = text[:MAX_READ_CHARS] + f"\n[truncated at {MAX_READ_CHARS} characters]"
+        tctx.truncated_reads.add(path)
+        text = (text[:MAX_READ_CHARS] + f"\n[truncated at {MAX_READ_CHARS} characters; "
+                "this page is too long to edit with propose_page_edit]")
     return text
 
 
@@ -184,10 +210,13 @@ def list_events(tctx: ToolContext, subject_id: str, limit: int | None = None) ->
 
 
 def read_agents_md(tctx: ToolContext) -> str:
-    f = tctx.ctx.root / "AGENTS.md"
+    f = _safe_file(tctx, "AGENTS.md")
     if not f.is_file():
         return "(this repository has no AGENTS.md)"
-    return f.read_text(encoding="utf-8", errors="replace")[:MAX_READ_CHARS]
+    text = f.read_text(encoding="utf-8", errors="replace")
+    if len(text) > MAX_READ_CHARS:
+        text = text[:MAX_READ_CHARS] + f"\n[truncated at {MAX_READ_CHARS} characters]"
+    return text
 
 
 # ------------------------------------------------------------------ write tools
@@ -293,11 +322,14 @@ def propose_page_edit(tctx: ToolContext, path: str, content: str) -> dict:
     _check_page_path(tctx, path)
     if len(content.encode("utf-8")) > MAX_PAGE_BYTES:
         raise ToolError(f"page content is over {MAX_PAGE_BYTES} bytes; split the page")
+    if path in tctx.truncated_reads:
+        raise ToolError(f"{path} was too long to read whole, so it cannot be rewritten "
+                        "safely; leave it unchanged and mention it in your summary")
     for pe in tctx.cs.page_edits:
         if pe.path == path:
             pe.content = content
             return {"ok": True}
-    f = tctx.ctx.root / path
+    f = _safe_file(tctx, path)
     base = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
     tctx.cs.page_edits.append(PageEdit(path=path, base_sha256=base, content=content))
     return {"ok": True}
@@ -401,11 +433,25 @@ def _error(message: str) -> tuple[str, bool]:
     return f"Error: {message}", True
 
 
+def _more(n: int, hint: str) -> dict[str, Any]:
+    return {"truncated": f"{n} more not shown; {hint}"}
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
 def _encode(result: Any) -> str:
-    text = result if isinstance(result, str) else json.dumps(
-        result, separators=(",", ":"), ensure_ascii=False)
-    if len(text) > MAX_RESULT_CHARS:
-        text = text[:MAX_RESULT_CHARS] + f"\n[truncated at {MAX_RESULT_CHARS} characters]"
+    """Strings pass through (the tools cap them). JSON lists that are too long are
+    shortened by whole items, with a ``truncated`` marker; JSON is never cut."""
+    if isinstance(result, str):
+        return result
+    text = _dumps(result)
+    if isinstance(result, list) and len(text) > MAX_RESULT_CHARS:
+        keep = len(result)
+        while keep > 0 and len(text) > MAX_RESULT_CHARS:
+            keep //= 2
+            text = _dumps([*result[:keep], _more(len(result) - keep, "result was too large")])
     return text
 
 

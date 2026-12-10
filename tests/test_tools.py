@@ -223,3 +223,72 @@ def test_dispatch_errors_never_raise(tctx, monkeypatch):
 
     monkeypatch.setitem(tools_mod._TOOLS, "search", boom)
     assert "internal error in search: RuntimeError: kaput" in err(tctx, "search", {"query": "x"})
+
+
+# ------------------------------------------------------------------ fix round 1
+
+
+def test_long_page_read_truncated_and_edit_refused(ctx, tctx):
+    import ocrwiki.tools as tools_mod
+
+    assert tools_mod.MAX_READ_CHARS >= tools_mod.MAX_PAGE_BYTES
+    big = "# Kitchen bed\n" + "y" * (tools_mod.MAX_READ_CHARS + 10)
+    (ctx.root / BED_PAGE).write_text(big)
+    text = dispatch(tctx, "read_page", {"path": BED_PAGE})
+    assert "truncated" in text and len(text) < len(big) + 200
+    assert "too long" in err(tctx, "propose_page_edit", {"path": BED_PAGE, "content": "x"})
+    assert tctx.cs.page_edits == []
+
+
+def test_page_at_write_cap_reads_whole(ctx, tctx):
+    page = "# Kitchen bed\n" + "y" * (200_000 - 15) + "\n"
+    (ctx.root / BED_PAGE).write_text(page)
+    assert dispatch(tctx, "read_page", {"path": BED_PAGE}) == page
+    ok(tctx, "propose_page_edit", {"path": BED_PAGE, "content": page})
+
+
+def test_symlinks_refused(ctx, tctx, tmp_path):
+    secret = tmp_path / "secret.md"
+    secret.write_text("top secret")
+    (ctx.root / "wiki" / "topics").mkdir()
+    (ctx.root / "wiki" / "topics" / "leak.md").symlink_to(secret)
+    assert "symbolic link" in err(tctx, "read_page", {"path": "wiki/topics/leak.md"})
+    err(tctx, "propose_page_edit", {"path": "wiki/topics/leak.md", "content": "x"})
+    (ctx.root / BED_PAGE).unlink()
+    (ctx.root / BED_PAGE).symlink_to(secret)
+    assert "top secret" not in err(tctx, "read_page", {"path": BED_PAGE})
+    err(tctx, "propose_page_edit", {"path": BED_PAGE, "content": "x"})
+    assert tctx.cs.page_edits == []
+
+
+def test_symlinked_directory_refused(ctx, tctx, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.md").write_text("outside")
+    (ctx.root / "wiki" / "topics").symlink_to(outside)
+    err(tctx, "read_page", {"path": "wiki/topics/x.md"})
+    err(tctx, "propose_page_edit", {"path": "wiki/topics/x.md", "content": "x"})
+
+
+def test_read_page_rejects_dotdot(ctx, tctx):
+    (ctx.root / "x.md").write_text("root file")
+    assert "not a page path" in err(tctx, "read_page", {"path": "wiki/../x.md"})
+
+
+def test_list_subjects_marks_truncation(ctx, tctx, monkeypatch):
+    import ocrwiki.tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MAX_SUBJECTS", 1)
+    ok(tctx, "propose_subject", {"type": "garden.bed", "name": "North bed"})
+    subs = ok(tctx, "list_subjects", {"query": ""})
+    assert subs[0]["id"] == "kitchen-bed" and "1 more" in subs[1]["truncated"]
+
+
+def test_encode_shortens_lists_by_whole_items(monkeypatch):
+    import ocrwiki.tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MAX_RESULT_CHARS", 200)
+    items = [{"n": i, "pad": "z" * 20} for i in range(50)]
+    out = json.loads(tools_mod._encode(items))
+    assert len(json.dumps(out)) < 300
+    assert out[:-1] == items[: len(out) - 1] and "more not shown" in out[-1]["truncated"]
