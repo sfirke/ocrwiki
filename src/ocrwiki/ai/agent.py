@@ -148,6 +148,9 @@ def _loop(provider: Provider, settings: Settings, tctx: ToolContext, messages: l
         messages.append(Msg("assistant", list(reply.content), reply.raw_assistant))
         if reply.stop_reason == "max_tokens":
             raise AgentError("model output was truncated")
+        if reply.stop_reason == "model_context_window_exceeded":
+            raise AgentError("model output was truncated: the conversation filled the "
+                             "model's context window")
         if reply.stop_reason == "pause_turn":
             continue
         uses = [b for b in reply.content if isinstance(b, ToolUse)]

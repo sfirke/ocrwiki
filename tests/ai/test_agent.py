@@ -193,6 +193,13 @@ def test_truncated_output_fails(ctx, settings, tctx):
         run_propose(FakeProvider([cut]), settings, tctx, EXTRACTED, None, noop)
 
 
+
+def test_context_window_exceeded_fails(ctx, settings, tctx):
+    full = Reply([TextBlock("…")], "model_context_window_exceeded", Usage(1, 1),
+                 "fake-model", [])
+    with pytest.raises(AgentError, match="context window"):
+        run_propose(FakeProvider([full]), settings, tctx, EXTRACTED, None, noop)
+
 def test_max_turns(ctx, settings, tctx):
     script = [reply_tools(tool_use("list_subjects", {"query": ""})) for _ in range(3)]
     with pytest.raises(AgentError, match="agent did not finish"):
