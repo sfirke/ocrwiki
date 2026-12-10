@@ -1,0 +1,7 @@
+<section id="page-changes"{% if pages_oob %} hx-swap-oob="true"{% endif %}>
+  <h2>Page changes</h2>
+  {% if pages_error %}<p class="error">{{ pages_error }}</p>{% endif %}
+  {% for pg in pages %}{% include "_page_diff.html" %}{% else %}
+  {% if not pages_error %}<p>No page changes.</p>{% endif %}
+  {% endfor %}
+</section>

@@ -1,0 +1,15 @@
+{% if groups %}
+{% for g in groups %}
+<h3>{{ g.name }} <small>({{ g.id }})</small></h3>
+<table class="events">
+  <thead>
+    <tr><th>Date</th><th>Kind</th><th>Summary</th><th>Amount</th><th>Category</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for r in g.rows %}{% include "_event_row.html" %}{% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+{% else %}
+<p>No events.</p>
+{% endif %}

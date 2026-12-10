@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ p.title }} · Review · ocrwiki{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/review.css">
+{% include "_flash.html" %}
+<p><a href="/review">← All proposals</a></p>
+<h1>{{ p.title }}</h1>
+<section class="source">
+  {% if source.raw %}
+    {% if source.raw.image %}
+    <a href="/files/staged/{{ source.raw.hash }}"><img src="/files/staged/{{ source.raw.hash }}" class="preview" alt="The uploaded document"></a>
+    {% else %}
+    <p><a href="/files/staged/{{ source.raw.hash }}">Open the uploaded {{ source.raw.ext | upper }}</a></p>
+    {% endif %}
+  {% endif %}
+  {% if source.note %}<blockquote class="note">{{ source.note }}</blockquote>{% endif %}
+  {% if source.summary %}<p><strong>Extracted:</strong> {{ source.summary }}</p>{% endif %}
+  {% if agent_summary %}<p><strong>Assistant:</strong> {{ agent_summary }}</p>{% endif %}
+  {% if source.warnings %}
+  <ul class="warnings">
+    {% for w in source.warnings %}<li>{{ w }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% if p.status == "ready" %}{% include "_review_body.html" %}{% endif %}
+{% include "_proposal_status.html" %}
+{% endblock %}

@@ -1,0 +1,53 @@
+<div id="review-body">
+  {% if new_subjects %}
+  <section id="new-subjects">
+    <h2>New subjects</h2>
+    {% for s in new_subjects %}
+    <article class="new-subject decision-{{ s.decision }}">
+      <header>
+        <strong>{{ s.ns.name }}</strong> <small>{{ s.ns.type }} · id {{ s.ns.id }}</small>
+        {% if s.decision == "accept" %}<p class="decided">Accepted as a new subject</p>
+        {% elif s.decision == "match" %}<p class="decided">Matched to {{ s.match_to }}</p>
+        {% else %}<p class="undecided">Needs a decision</p>{% endif %}
+      </header>
+      {% if s.error %}<p class="error" role="alert">{{ s.error }}</p>{% endif %}
+      <div class="subject-forms">
+        <form method="post" action="/review/{{ p.id }}/subject/{{ s.ns.id }}"
+              hx-post="/review/{{ p.id }}/subject/{{ s.ns.id }}" hx-target="#review-body" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="decision" value="accept">
+          <button type="submit">Accept</button>
+        </form>
+        <form method="post" action="/review/{{ p.id }}/subject/{{ s.ns.id }}"
+              hx-post="/review/{{ p.id }}/subject/{{ s.ns.id }}" hx-target="#review-body" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="decision" value="rename">
+          <label>New name <input name="name" value="{{ s.ns.name }}" maxlength="200" required></label>
+          <button type="submit">Rename</button>
+        </form>
+        {% if s.options %}
+        <form method="post" action="/review/{{ p.id }}/subject/{{ s.ns.id }}"
+              hx-post="/review/{{ p.id }}/subject/{{ s.ns.id }}" hx-target="#review-body" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="decision" value="match">
+          <label>Existing subject
+            <select name="match_to" required>
+              {% for o in s.options %}
+              <option value="{{ o.id }}"{% if o.id == s.match_to %} selected{% endif %}>{{ o.name }} ({{ o.type }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit">Match to existing</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <section id="events">
+    <h2>Events</h2>
+    {% include "_events_table.html" %}
+  </section>
+  {% include "_page_changes.html" %}
+</div>

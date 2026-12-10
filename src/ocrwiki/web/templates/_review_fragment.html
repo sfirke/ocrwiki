@@ -1,0 +1,7 @@
+{#- An HTMX answer to an edit: the changed part, then out-of-band blocks. -#}
+{%- if part == "row" %}{% with r = row %}{% include "_event_row.html" %}{% endwith %}
+{%- elif part == "body" %}{% include "_review_body.html" %}
+{%- elif part == "pages" %}{% include "_page_changes.html" %}
+{%- endif %}
+{% if part in ("row", "removed") %}{% with pages_oob = true %}{% include "_page_changes.html" %}{% endwith %}{% endif %}
+{% with oob = true %}{% include "_proposal_status.html" %}{% endwith %}

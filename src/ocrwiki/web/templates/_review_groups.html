@@ -1,0 +1,43 @@
+<div id="review-groups"{% if groups.working %} hx-get="/review/list{% if batch is not none %}?batch={{ batch }}{% endif %}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <section>
+    <h2>Working ({{ groups.working | length }})</h2>
+    {% if groups.working %}
+    <ul>
+      {% for p in groups.working %}
+      <li><a href="/review/{{ p.id }}">{{ p.title }}</a> <small>{{ p.created_at }}</small></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>Nothing is being processed.</p>{% endif %}
+  </section>
+  <section>
+    <h2>Ready ({{ groups.ready | length }})</h2>
+    {% if groups.ready %}
+    <ul>
+      {% for p in groups.ready %}
+      <li><a href="/review/{{ p.id }}">{{ p.title }}</a> <small>{{ p.created_at }}</small></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>Nothing to review.</p>{% endif %}
+  </section>
+  <section>
+    <h2>Failed ({{ groups.failed | length }})</h2>
+    {% if groups.failed %}
+    <ul>
+      {% for p in groups.failed %}
+      <li>
+        <a href="/review/{{ p.id }}">{{ p.title }}</a>
+        <p class="error">{{ p.error }}</p>
+        <form class="inline" method="post" action="/review/{{ p.id }}/retry">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit">Retry</button>
+        </form>
+        <form class="inline" method="post" action="/review/{{ p.id }}/reject">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit">Discard</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>No failures.</p>{% endif %}
+  </section>
+</div>

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Review · ocrwiki{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/review.css">
+{% include "_flash.html" %}
+<h1>Review{% if batch is not none %}: batch {{ batch }}{% endif %}</h1>
+{% if batch is not none %}<p><a href="/review">Show all proposals</a></p>{% endif %}
+{% include "_review_groups.html" %}
+{% endblock %}

@@ -1,0 +1,42 @@
+<tr id="row-{{ r.id }}">
+  <td>
+    <input type="date" name="date" value="{{ r.vals.date }}" form="ev-{{ r.id }}" aria-label="Date"{% if r.errors.date %} aria-invalid="true"{% endif %}>
+    {% if r.errors.date %}<small class="field-error">{{ r.errors.date }}</small>{% endif %}
+  </td>
+  <td>{{ r.kind }}</td>
+  <td>
+    <input name="summary" value="{{ r.vals.summary }}" form="ev-{{ r.id }}" aria-label="Summary"{% if r.errors.summary %} aria-invalid="true"{% endif %}>
+    {% if r.errors.summary %}<small class="field-error">{{ r.errors.summary }}</small>{% endif %}
+  </td>
+  <td>
+    {% if r.amount_field %}
+    <input name="amount" value="{{ r.vals.amount }}" inputmode="decimal" form="ev-{{ r.id }}" aria-label="Amount ({{ r.currency }})"{% if r.errors.amount %} aria-invalid="true"{% endif %}>
+    <small>{{ r.currency }}</small>
+    {% if r.errors.amount %}<small class="field-error">{{ r.errors.amount }}</small>{% endif %}
+    {% else %}—{% endif %}
+  </td>
+  <td>
+    <select name="category" form="ev-{{ r.id }}" aria-label="Category"{% if r.errors.category %} aria-invalid="true"{% endif %}>
+      <option value="">(none)</option>
+      {% for qname, label in categories.items() %}
+      <option value="{{ qname }}"{% if qname == r.vals.category %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+      {% if r.vals.category and r.vals.category not in categories %}
+      <option value="{{ r.vals.category }}" selected>{{ r.vals.category }}</option>
+      {% endif %}
+    </select>
+    {% if r.errors.category %}<small class="field-error">{{ r.errors.category }}</small>{% endif %}
+  </td>
+  <td class="row-actions">
+    <form id="ev-{{ r.id }}" method="post" action="/review/{{ p.id }}/event/{{ r.id }}"
+          hx-post="/review/{{ p.id }}/event/{{ r.id }}" hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Save</button>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/event/{{ r.id }}/remove"
+          hx-post="/review/{{ p.id }}/event/{{ r.id }}/remove" hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Remove</button>
+    </form>
+  </td>
+</tr>

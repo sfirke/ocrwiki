@@ -1,0 +1,44 @@
+<div id="proposal-status"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if action_error %}<p class="error" role="alert">{{ action_error }}</p>{% endif %}
+  {% if blocked %}<p class="error" role="alert">{{ blocked }}</p>{% endif %}
+  {% if errors %}
+  <section class="check-errors">
+    <h2>Problems to fix before approving</h2>
+    <ul>
+      {% for e in errors %}<li>{{ e.message }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if p.status == "ready" %}
+  <div class="actions">
+    <form method="post" action="/review/{{ p.id }}/approve">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" name="action" value="approve"{% if errors or blocked %} disabled{% endif %}>Approve</button>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/keep">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" name="action" value="keep">Keep document only</button>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/reject">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" name="action" value="reject">Reject</button>
+    </form>
+  </div>
+  {% elif p.status == "failed" %}
+  <p class="error">{{ p.error }}</p>
+  <div class="actions">
+    <form method="post" action="/review/{{ p.id }}/retry">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Retry</button>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/reject">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Discard</button>
+    </form>
+  </div>
+  {% elif p.status == "working" %}
+  <p>The assistant is still working on this proposal; <a href="/review/{{ p.id }}">reload</a> in a moment.</p>
+  {% else %}
+  <p>This proposal was {{ p.status }}{% if p.commit_sha %} as commit {{ p.commit_sha[:7] }}{% endif %}.</p>
+  {% endif %}
+</div>

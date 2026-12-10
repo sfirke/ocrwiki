@@ -34,7 +34,7 @@ from ocrwiki.web.deps import (
     redirect,
     render,
 )
-from ocrwiki.web.routes import auth, files, ledger, subjects
+from ocrwiki.web.routes import auth, files, ingest, ledger, review, subjects
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +137,8 @@ def create_app(
     app.include_router(subjects.router)
     app.include_router(ledger.router)
     app.include_router(files.router)
+    app.include_router(ingest.router)
+    app.include_router(review.router)
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:

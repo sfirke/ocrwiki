@@ -1,0 +1,494 @@
+"""Ingest and Review screens: upload → job → review → approve / keep / reject."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import subprocess
+
+import pytest
+
+from ocrwiki.ai.provider import ModelUnavailable, reply_tools, tool_use
+from ocrwiki.jobs import run_pending_jobs
+from ocrwiki.proposals.changeset import Changeset
+
+FIELDS = {"document": {"kind": "invoice", "summary": "Furnace tune-up invoice"}, "items": []}
+EVENT_DATE = "2026-03-14"
+
+
+def agent_script(summary="Furnace serviced", event_summary="Annual furnace tune-up"):
+    """The agent proposes one new subject (Furnace) and one service event on it."""
+    return [
+        reply_tools(tool_use("propose_subject", {
+            "type": "home.appliance", "name": "Furnace", "aliases": None, "parent": None,
+            "fields_json": None})),
+        reply_tools(tool_use("add_event", {
+            "subject": "furnace", "kind": "home.service", "date": EVENT_DATE,
+            "summary": event_summary, "category": "home.hvac",
+            "fields_json": json.dumps({"cost": {"amount": "120.00", "currency": "USD"}}),
+            "sources": None, "tags": None})),
+        reply_tools(tool_use("finish", {"summary": summary})),
+    ]
+
+
+# -- helpers -------------------------------------------------------------------------
+def csrf(client) -> dict[str, str]:
+    from webutil import csrf_token
+
+    return {"csrf_token": csrf_token(client)}
+
+
+def hx(client) -> dict[str, str]:
+    from webutil import csrf_token
+
+    return {"HX-Request": "true", "X-CSRF-Token": csrf_token(client)}
+
+
+def proposal_id_from(r) -> int:
+    m = re.search(r'href="/review/(\d+)"', r.text)
+    assert m, r.text
+    return int(m.group(1))
+
+
+def approve_button(page: str) -> str:
+    m = re.search(r"<button[^>]*name=\"action\" value=\"approve\"[^>]*>", page)
+    assert m, "no approve button"
+    return m.group(0)
+
+
+def git_log_count(root) -> int:
+    out = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=root,
+                         capture_output=True, text=True, check=True)
+    return int(out.stdout.strip())
+
+
+def state_of(client):
+    return client.app.state.ocr
+
+
+def cs_of(client, pid) -> Changeset:
+    return Changeset.model_validate_json(state_of(client).db.get_proposal(pid).changeset_json)
+
+
+# -- fixtures --------------------------------------------------------------------------
+@pytest.fixture
+def web(client_logged_in):
+    """A signed-in client whose background job runner is stopped, so tests run jobs
+    themselves with ``run_jobs``."""
+    client_logged_in.portal.call(client_logged_in.app.state.runner.stop)
+    return client_logged_in
+
+
+@pytest.fixture
+def run_jobs(web):
+    return lambda: run_pending_jobs(state_of(web))
+
+
+@pytest.fixture
+def data_dir(settings):
+    return settings.data_dir
+
+
+def _upload(web, pdf_bytes, run_jobs, fake_provider, script) -> int:
+    fake_provider.script += [FIELDS, *script]
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    assert r.status_code == 200, r.text
+    pid = proposal_id_from(r)
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(pid).status == "ready"
+    return pid
+
+
+@pytest.fixture
+def pending_proposal(web, pdf_bytes, run_jobs, fake_provider) -> int:
+    """A ready proposal with one pending new subject (furnace) and one event."""
+    return _upload(web, pdf_bytes, run_jobs, fake_provider, agent_script())
+
+
+@pytest.fixture
+def ready_proposal(web, pending_proposal) -> int:
+    """``pending_proposal`` with its new subject accepted: approvable."""
+    r = web.post(f"/review/{pending_proposal}/subject/furnace",
+                 data={"decision": "accept", **csrf(web)}, follow_redirects=False)
+    assert r.status_code == 303
+    return pending_proposal
+
+
+# -- ingest ---------------------------------------------------------------------------
+def test_ingest_page_has_upload_form_and_note(web):
+    page = web.get("/ingest").text
+    assert 'type="file"' in page and "multiple" in page
+    assert 'accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,image/*"' in page
+    assert "capture" not in page
+    assert "<textarea" in page and 'name="text"' in page
+
+
+def test_ingest_requires_login(client):
+    r = client.get("/ingest", follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_upload_outcomes_rows(web, pdf_bytes):
+    files = [
+        ("files", ("inv.pdf", pdf_bytes, "application/pdf")),
+        ("files", ("copy.pdf", pdf_bytes, "application/pdf")),
+        ("files", ("doc.docx", b"PK\x03\x04 not a pdf", "application/octet-stream")),
+    ]
+    r = web.post("/ingest/files", files=files, data=csrf(web))
+    assert r.status_code == 200
+    assert "queued" in r.text and "duplicate" in r.text and "unsupported type" in r.text
+    assert len(state_of(web).db.list_jobs()) == 1
+
+
+def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
+    import ocrwiki.ingest
+    import ocrwiki.web.routes.ingest as ingest_routes
+
+    monkeypatch.setattr(ingest_routes, "MAX_UPLOAD_BYTES", 10)
+    monkeypatch.setattr(ocrwiki.ingest, "MAX_UPLOAD_BYTES", 10)
+    read = []
+    real = ingest_routes._read_capped
+
+    async def spy(upload, limit):
+        data = await real(upload, limit)
+        read.append(len(data))
+        return data
+
+    monkeypatch.setattr(ingest_routes, "_read_capped", spy)
+    big = b"%PDF-" + b"x" * 1000
+    r = web.post("/ingest/files", files=[("files", ("big.pdf", big, "application/pdf"))],
+                 data=csrf(web))
+    assert r.status_code == 200
+    assert "larger than 50 MB" in r.text
+    assert read == [11]  # stopped one byte past the limit
+    assert state_of(web).db.list_jobs() == []
+
+
+def test_upload_too_many_files(web, monkeypatch, pdf_bytes):
+    import ocrwiki.web.routes.ingest as ingest_routes
+
+    monkeypatch.setattr(ingest_routes, "MAX_FILES_PER_UPLOAD", 2)
+    files = [("files", (f"f{i}.pdf", pdf_bytes, "application/pdf")) for i in range(3)]
+    r = web.post("/ingest/files", files=files, data=csrf(web))
+    assert r.status_code == 400
+    assert "at most 2 files" in r.text
+    assert state_of(web).db.list_jobs() == []
+
+
+def test_upload_needs_csrf(web, pdf_bytes):
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))])
+    assert r.status_code == 403
+
+
+def test_note_queues_job(web):
+    r = web.post("/ingest/note", data={"text": "Changed the furnace filter", **csrf(web)})
+    assert r.status_code == 200
+    pid = proposal_id_from(r)
+    [job] = state_of(web).db.list_jobs()
+    assert job.kind == "ingest_note" and job.proposal_id == pid
+
+
+def test_empty_note_rejected(web):
+    r = web.post("/ingest/note", data={"text": "   ", **csrf(web)})
+    assert r.status_code == 200 and "empty note" in r.text
+    assert state_of(web).db.list_jobs() == []
+
+
+# -- review list ----------------------------------------------------------------------
+def test_review_list_polls_only_while_working(web, pdf_bytes, run_jobs, fake_provider):
+    fake_provider.script += [FIELDS, *agent_script()]
+    web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+             data=csrf(web))
+    page = web.get("/review").text
+    assert 'hx-trigger="every 2s"' in page and "inv.pdf" in page
+    run_jobs()
+    page = web.get("/review").text
+    assert "every 2s" not in page and "inv.pdf" in page
+
+
+def test_failed_proposal_shows_error_and_retry(web, pdf_bytes, run_jobs, fake_provider):
+    fake_provider.script += [FIELDS, ModelUnavailable("m-old")]
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    pid = proposal_id_from(r)
+    run_jobs()
+    page = web.get("/review").text
+    assert "set WRITE_MODEL to a current model" in page
+    assert f'action="/review/{pid}/retry"' in page
+    r = web.post(f"/review/{pid}/retry", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    p = state_of(web).db.get_proposal(pid)
+    assert p.status == "working" and p.error is None
+    assert [j.status for j in state_of(web).db.list_jobs()] == ["failed", "queued"]
+    fake_provider.script += agent_script()  # extraction is kept; only the agent reruns
+    run_jobs()
+    assert state_of(web).db.get_proposal(pid).status == "ready"
+
+
+def test_retry_only_failed(web, pending_proposal):
+    r = web.post(f"/review/{pending_proposal}/retry", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+
+
+# -- review + approve -----------------------------------------------------------------
+def test_upload_then_review_then_approve(web, pdf_bytes, run_jobs, fake_provider, data_dir):
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    fake_provider.script += [FIELDS, *agent_script()]
+    pid = proposal_id_from(r)
+    run_jobs()
+    page = web.get(f"/review/{pid}").text
+    assert "New subjects" in page and "disabled" in approve_button(page)
+    assert "Furnace tune-up invoice" in page  # extracted summary
+    assert 'value="Annual furnace tune-up"' in page and 'value="120.00"' in page
+    assert f'value="{EVENT_DATE}"' in page
+    assert "wiki/furnace.md" in page  # page diff
+    r = web.post(f"/review/{pid}/subject/furnace", data={"decision": "accept", **csrf(web)},
+                 follow_redirects=False)
+    assert r.status_code == 303
+    page = web.get(f"/review/{pid}").text
+    assert "disabled" not in approve_button(page)
+    before = git_log_count(data_dir)
+    r = web.post(f"/review/{pid}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    assert git_log_count(data_dir) == before + 1
+    p = state_of(web).db.get_proposal(pid)
+    assert p.status == "approved" and p.commit_sha
+    assert r.headers["location"] == f"/subjects/furnace?approved={p.commit_sha[:7]}"
+    log = subprocess.run(["git", "log", "-1", "--format=%an <%ae>%n%s"], cwd=data_dir,
+                         capture_output=True, text=True, check=True).stdout
+    assert log.splitlines() == ["admin <admin@ocrwiki.local>", "Ingest: inv.pdf"]
+    assert (data_dir / "wiki" / "furnace.md").exists()
+    # approved: no more edits
+    r = web.post(f"/review/{pid}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+
+
+def test_approve_with_pending_subject_rerenders_errors(web, pending_proposal, data_dir):
+    before = git_log_count(data_dir)
+    r = web.post(f"/review/{pending_proposal}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+    assert "needs a decision" in r.text
+    assert git_log_count(data_dir) == before
+    assert state_of(web).db.get_proposal(pending_proposal).status == "ready"
+
+
+def test_approve_dirty_repo_message(web, ready_proposal, data_dir):
+    (data_dir / "stray.txt").write_text("hand edit")
+    r = web.post(f"/review/{ready_proposal}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+    assert "The data folder has changes made outside the app" in r.text
+    assert state_of(web).db.get_proposal(ready_proposal).status == "ready"
+
+
+def test_approve_missing_staged_file_message(web, ready_proposal, settings):
+    for f in settings.staging_dir.iterdir():
+        f.unlink()
+    r = web.post(f"/review/{ready_proposal}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 409
+    assert "staged file" in r.text and "is missing" in r.text
+
+
+def test_approve_flash_shows_on_review_list(web):
+    page = web.get("/review?approved=abc1234").text
+    assert "Approved as abc1234" in page
+    page = web.get("/review?approved=<script>").text
+    assert "Approved as" not in page and "<script>" not in page.split("<main>")[1]
+
+
+# -- subject decisions ----------------------------------------------------------------
+def test_rename_subject(web, pending_proposal):
+    r = web.post(f"/review/{pending_proposal}/subject/furnace",
+                 data={"decision": "rename", "name": "Basement furnace"}, headers=hx(web))
+    assert r.status_code == 200
+    assert 'hx-swap-oob="true"' in r.text
+    cs = cs_of(web, pending_proposal)
+    [ns] = cs.new_subjects
+    assert ns.subject.id == "basement-furnace" and ns.decision == "accept"
+    assert cs.events[0].subject == "basement-furnace"
+    assert [pe.path for pe in cs.page_edits] == ["wiki/basement-furnace.md"]
+    assert "disabled" not in approve_button(r.text)
+
+
+def test_rename_empty_name_is_an_error(web, pending_proposal):
+    r = web.post(f"/review/{pending_proposal}/subject/furnace",
+                 data={"decision": "rename", "name": "  "}, headers=hx(web))
+    assert r.status_code == 200 and "Enter a name" in r.text
+    assert cs_of(web, pending_proposal).new_subjects[0].decision == "pending"
+
+
+def test_match_subject_to_existing(web, pending_proposal, data_dir):
+    from ocrwiki.core.model import Subject
+    from ocrwiki.core.registry import Registry
+
+    state = state_of(web)
+    reg = Registry([Subject(id="old-furnace", type="home.appliance", name="Old furnace")])
+    (data_dir / "subjects").mkdir(exist_ok=True)
+    (data_dir / "subjects" / "subjects.yaml").write_text(reg.dump())
+    (data_dir / "wiki").mkdir(exist_ok=True)
+    (data_dir / "wiki" / "old-furnace.md").write_text(
+        state.ctx.packs.render_template("home.appliance", reg.get("old-furnace")))
+    state.ctx.repo.commit_all("Add old furnace", "admin <admin@ocrwiki.local>")
+    page = web.get(f"/review/{pending_proposal}").text
+    assert '<option value="old-furnace">' in page
+    r = web.post(f"/review/{pending_proposal}/subject/furnace",
+                 data={"decision": "match", "match_to": "old-furnace", **csrf(web)},
+                 follow_redirects=False)
+    assert r.status_code == 303
+    [ns] = cs_of(web, pending_proposal).new_subjects
+    assert ns.decision == "match" and ns.match_to == "old-furnace"
+    page = web.get(f"/review/{pending_proposal}").text
+    assert "disabled" not in approve_button(page)
+    before = git_log_count(data_dir)
+    r = web.post(f"/review/{pending_proposal}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303, r.text
+    assert git_log_count(data_dir) == before + 1
+    assert r.headers["location"].startswith("/subjects/old-furnace?approved=")
+    assert not (data_dir / "wiki" / "furnace.md").exists()
+
+
+def test_match_to_unknown_subject_is_an_error(web, pending_proposal):
+    r = web.post(f"/review/{pending_proposal}/subject/furnace",
+                 data={"decision": "match", "match_to": "nope"}, headers=hx(web))
+    assert r.status_code == 200 and "Pick an existing subject" in r.text
+    assert cs_of(web, pending_proposal).new_subjects[0].decision == "pending"
+
+
+# -- inline event edits ---------------------------------------------------------------
+def test_inline_amount_edit_revalidates(web, ready_proposal):
+    eid = cs_of(web, ready_proposal).events[0].id
+    before = state_of(web).db.get_proposal(ready_proposal).changeset_json
+    r = web.post(f"/review/{ready_proposal}/event/{eid}", data={"amount": "abc"},
+                 headers=hx(web))
+    assert r.status_code == 200
+    assert "Enter an amount like 12.50" in r.text and 'value="abc"' in r.text
+    assert "disabled" in approve_button(r.text)
+    assert state_of(web).db.get_proposal(ready_proposal).changeset_json == before
+    r = web.post(f"/review/{ready_proposal}/event/{eid}",
+                 data={"amount": "99.5", "date": "2026-03-15", "summary": "Tune-up",
+                       "category": "home.hvac"}, headers=hx(web))
+    assert r.status_code == 200 and r.text.lstrip().startswith("<tr")
+    assert 'value="99.50"' in r.text and 'id="page-changes" hx-swap-oob="true"' in r.text
+    assert "disabled" not in approve_button(r.text)
+    [e] = cs_of(web, ready_proposal).events
+    assert e.fields["cost"] == {"amount": "99.50", "currency": "USD"}
+    assert str(e.date) == "2026-03-15" and e.summary == "Tune-up"
+
+
+def test_inline_bad_date_and_category(web, ready_proposal):
+    eid = cs_of(web, ready_proposal).events[0].id
+    r = web.post(f"/review/{ready_proposal}/event/{eid}",
+                 data={"date": "14/03/2026", "category": "nope.cat"}, headers=hx(web))
+    assert "Enter a date as YYYY-MM-DD" in r.text and "Pick a category" in r.text
+    assert str(cs_of(web, ready_proposal).events[0].date) == EVENT_DATE
+
+
+def test_remove_event(web, ready_proposal):
+    eid = cs_of(web, ready_proposal).events[0].id
+    r = web.post(f"/review/{ready_proposal}/event/{eid}/remove", headers=hx(web))
+    assert r.status_code == 200 and 'id="proposal-status"' in r.text
+    assert cs_of(web, ready_proposal).events == []
+    r = web.post(f"/review/{ready_proposal}/event/{eid}/remove", headers=hx(web))
+    assert r.status_code == 404
+
+
+# -- page edits -----------------------------------------------------------------------
+def test_page_edit_and_diff(web, ready_proposal):
+    page = web.get(f"/review/{ready_proposal}").text
+    assert 'class="add"' in page and "Edit text" in page
+    assert "&lt;!-- ledger:start --&gt;" in page  # regenerated section shown in diff
+    content = cs_of(web, ready_proposal).page_edits[0].content
+    new = content.replace("# Furnace", "# Furnace\r\n\r\nGas furnace in the basement.")
+    r = web.post(f"/review/{ready_proposal}/page",
+                 data={"path": "wiki/furnace.md", "content": new}, headers=hx(web))
+    assert r.status_code == 200
+    assert "+Gas furnace in the basement." in r.text
+    assert 'hx-swap-oob="true"' in r.text
+    saved = cs_of(web, ready_proposal).page_edits[0].content
+    assert "Gas furnace in the basement." in saved and "\r" not in saved
+
+
+def test_page_edit_unknown_path(web, ready_proposal):
+    r = web.post(f"/review/{ready_proposal}/page",
+                 data={"path": "wiki/other.md", "content": "x"}, headers=hx(web))
+    assert r.status_code == 404
+
+
+def test_page_edit_breaking_section_flags_error(web, ready_proposal):
+    r = web.post(f"/review/{ready_proposal}/page",
+                 data={"path": "wiki/furnace.md", "content": "# Furnace\n"}, headers=hx(web))
+    assert r.status_code == 200
+    assert "ledger section markers" in r.text
+    assert "disabled" in approve_button(r.text)
+    p = state_of(web).db.get_proposal(ready_proposal)
+    assert any(e["code"] == "section_edited" for e in p.check_errors)
+
+
+# -- reject / keep --------------------------------------------------------------------
+def test_reject_removes_staged_file(web, ready_proposal, settings, data_dir):
+    staged = list(settings.staging_dir.iterdir())
+    assert len(staged) == 1
+    before = git_log_count(data_dir)
+    r = web.post(f"/review/{ready_proposal}/reject", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/review"
+    assert not staged[0].exists()
+    assert state_of(web).db.get_proposal(ready_proposal).status == "rejected"
+    assert git_log_count(data_dir) == before
+
+
+def test_keep_document_only(web, pending_proposal, data_dir):
+    before = git_log_count(data_dir)
+    r = web.post(f"/review/{pending_proposal}/keep", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    p = state_of(web).db.get_proposal(pending_proposal)
+    assert p.status == "kept" and p.commit_sha
+    assert r.headers["location"] == f"/review?kept={p.commit_sha[:7]}"
+    assert git_log_count(data_dir) == before + 1
+    assert list((data_dir / "raw").glob("*.pdf"))
+    assert not (data_dir / "wiki" / "furnace.md").exists()
+
+
+def test_actions_need_csrf(web, ready_proposal):
+    r = web.post(f"/review/{ready_proposal}/reject", follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_unknown_proposal_404(web):
+    assert web.get("/review/999").status_code == 404
+
+
+# -- escaping -------------------------------------------------------------------------
+@pytest.fixture
+def proposal_with_script_summary(web, pdf_bytes, run_jobs, fake_provider) -> int:
+    return _upload(web, pdf_bytes, run_jobs, fake_provider,
+                   agent_script(summary="<script>alert(1)</script>",
+                                event_summary="<script>alert(2)</script>"))
+
+
+def test_review_escapes_model_text(web, proposal_with_script_summary):
+    page = web.get(f"/review/{proposal_with_script_summary}").text
+    assert "<script>alert" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert 'value="&lt;script&gt;alert(2)&lt;/script&gt;"' in page  # the event row
+
+
+def test_source_preview(web, ready_proposal):
+    p = state_of(web).db.get_proposal(ready_proposal)
+    h = p.source_ref.removeprefix("sha256:")
+    page = web.get(f"/review/{ready_proposal}").text
+    assert f'href="/files/staged/{h}"' in page
+
+
+def test_image_preview(web, run_jobs, fake_provider):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(buf, "PNG")
+    r = web.post("/ingest/files", files=[("files", ("r.png", buf.getvalue(), "image/png"))],
+                 data=csrf(web))
+    pid = proposal_id_from(r)
+    h = state_of(web).db.get_proposal(pid).source_ref.removeprefix("sha256:")
+    page = web.get(f"/review/{pid}").text
+    assert f'<img src="/files/staged/{h}"' in page

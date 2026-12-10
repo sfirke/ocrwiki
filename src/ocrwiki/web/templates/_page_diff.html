@@ -1,0 +1,18 @@
+<article id="{{ pg.anchor }}" class="page-diff">
+  <header><strong>{{ pg.path }}</strong>{% if pg.new %} <small>(new page)</small>{% endif %}</header>
+  <pre class="diff">{% for cls, line in pg.lines %}<span class="{{ cls }}">{{ line }}</span>
+{% endfor %}</pre>
+  {% if pg.edit is not none %}
+  <details>
+    <summary>Edit text</summary>
+    <form method="post" action="/review/{{ p.id }}/page"
+          hx-post="/review/{{ p.id }}/page" hx-target="#page-changes" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="path" value="{{ pg.path }}">
+      <textarea name="content" rows="16" aria-label="Text of {{ pg.path }}">
+{{ pg.edit }}</textarea>
+      <button type="submit">Save text</button>
+    </form>
+  </details>
+  {% endif %}
+</article>
