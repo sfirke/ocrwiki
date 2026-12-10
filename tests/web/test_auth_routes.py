@@ -258,7 +258,7 @@ def test_insecure_cookies_drop_secure(client, setup_token):
 # -- pages, banners, headers ------------------------------------------------------------
 def test_home_has_nav(client_logged_in):
     html = client_logged_in.get("/").text
-    for label in ("Ingest", "Review", "Subjects", "Ledger", "Settings", "Log out"):
+    for label in ("Ingest", "Review", "Subjects", "Ledger", "Log out"):
         assert label in html
     assert 'src="/static/htmx.min.js"' in html
     assert 'href="/static/pico.classless.min.css"' in html

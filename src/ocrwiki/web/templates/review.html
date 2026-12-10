@@ -7,7 +7,8 @@
 <h1>{{ p.title }}</h1>
 <section class="source">
   {% if source.raw %}
-    {% if source.raw.image %}
+    {# most browsers can't show HEIC inline, so it gets the link like a PDF #}
+    {% if source.raw.image and source.raw.ext != "heic" %}
     <a href="/files/staged/{{ source.raw.hash }}"><img src="/files/staged/{{ source.raw.hash }}" class="preview" alt="The uploaded document"></a>
     {% else %}
     <p><a href="/files/staged/{{ source.raw.hash }}">Open the uploaded {{ source.raw.ext | upper }}</a></p>

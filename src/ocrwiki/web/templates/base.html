@@ -19,7 +19,6 @@
         <li><a href="/review">Review{% if ready_count %} ({{ ready_count }}){% endif %}</a></li>
         <li><a href="/subjects">Subjects</a></li>
         <li><a href="/ledger">Ledger</a></li>
-        <li><a href="/settings">Settings</a></li>
         <li>
           <form class="nav-form" method="post" action="/logout">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">

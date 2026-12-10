@@ -7,12 +7,15 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ocrwiki.ai.provider import Provider, provider_for
@@ -33,10 +36,15 @@ from ocrwiki.web.deps import (
     redirect,
     render,
     startup_index,
+    templates,
 )
+from ocrwiki.web.flash import flash_message
 from ocrwiki.web.routes import auth, files, ingest, ledger, review, subjects
 
 log = logging.getLogger(__name__)
+
+# the ?approved=/?kept= notice that _flash.html shows
+templates.env.globals["flash_message"] = flash_message
 
 STATIC_DIR = Path(__file__).parent / "static"
 SHUTDOWN_JOB_WAIT_S = 10
@@ -135,6 +143,22 @@ def create_app(
         context = {"title": "Forbidden", "message": message}
         return render(request, "error.html", context, status_code=403)
 
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        # browsers get the error page, HTMX the bare detail, other clients FastAPI's JSON
+        if exc.status_code < 400:
+            return await http_exception_handler(request, exc)
+        detail = str(exc.detail)
+        if request.headers.get("HX-Request"):
+            return PlainTextResponse(detail, status_code=exc.status_code,
+                                     headers=exc.headers)
+        if "text/html" in request.headers.get("accept", ""):
+            context = {"title": _phrase(exc.status_code), "message": detail}
+            response = render(request, "error.html", context, status_code=exc.status_code)
+            response.headers.update(exc.headers or {})
+            return response
+        return await http_exception_handler(request, exc)
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(auth.router)
     app.include_router(subjects.router)
@@ -152,6 +176,13 @@ def create_app(
         return render(request, "home.html")
 
     return app
+
+
+def _phrase(status_code: int) -> str:
+    try:
+        return HTTPStatus(status_code).phrase
+    except ValueError:
+        return "Error"
 
 
 async def _close_db_when_idle(state: AppState) -> None:

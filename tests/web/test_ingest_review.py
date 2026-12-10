@@ -694,3 +694,14 @@ def test_rerun_a_stale_proposal(web, run_jobs, fake_provider, data_dir):
     assert run_jobs() == 1
     p = state_of(web).db.get_proposal(second)
     assert p.status == "ready" and cs_of(web, second).page_edits == []
+
+
+def test_heic_source_is_a_link_not_an_img(web, pending_proposal):
+    # browsers other than Safari can't show HEIC, so the review page links to it
+    cs = cs_of(web, pending_proposal)
+    cs.raw[0].ext = "heic"
+    state_of(web).db.update_proposal(pending_proposal, changeset_json=cs.model_dump_json())
+    page = web.get(f"/review/{pending_proposal}").text
+    raw = f"/files/staged/{cs.raw[0].hash}"
+    assert f'<img src="{raw}"' not in page
+    assert f'<a href="{raw}">Open the uploaded HEIC</a>' in page

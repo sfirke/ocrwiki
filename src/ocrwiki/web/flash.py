@@ -12,8 +12,6 @@ from urllib.parse import urlencode
 
 from fastapi import Request
 
-from ocrwiki.web.deps import templates
-
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
 _KINDS = {"approved": "Approved as", "kept": "Kept as"}
 
@@ -32,5 +30,3 @@ def flash_message(request: Request) -> str | None:
             return f"{label} {sha[:7]}"
     return None
 
-
-templates.env.globals["flash_message"] = flash_message

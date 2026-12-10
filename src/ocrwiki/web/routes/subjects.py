@@ -12,7 +12,6 @@ from fastapi.responses import HTMLResponse, Response
 
 from ocrwiki.core.model import Subject
 from ocrwiki.core.registry import Registry
-from ocrwiki.web import flash as _flash  # noqa: F401  (registers the flash_message global)
 from ocrwiki.web.deps import CurrentUser, get_state, render
 from ocrwiki.web.htmx import wants_partial
 from ocrwiki.wiki.render import render_page
