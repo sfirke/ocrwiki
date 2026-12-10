@@ -59,7 +59,10 @@ def _event_cents(event: Event, amount_field: str | None) -> tuple[int, str] | No
         return None
     if not amount.is_finite():
         return None
-    cents = int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    try:
+        cents = int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    except InvalidOperation:  # more digits than the default decimal context holds
+        return None
     return cents, str(value["currency"])
 
 
@@ -67,8 +70,14 @@ def _line(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _text(text: str) -> str:
+    """Single-line markdown-safe text. ``<`` is entity-escaped so generated
+    markdown can never contain a ledger marker (or any raw HTML)."""
+    return _line(text).replace("\\", "\\\\").replace("<", "&lt;")
+
+
 def _cell(text: str) -> str:
-    return _line(text).replace("\\", "\\\\").replace("|", "\\|")
+    return _text(text).replace("|", "\\|")
 
 
 def _source_cell(refs: list[str], page_path: str, raw_names: Mapping[str, str]) -> str:
@@ -95,7 +104,7 @@ def render_ledger_section(
     if not events:
         return "_No events yet._"
     ordered = sorted(events, key=lambda e: (e.date, e.id), reverse=True)
-    lines = [f"Last event: {ordered[0].date.isoformat()} — {_line(ordered[0].summary)}"]
+    lines = [f"Last event: {ordered[0].date.isoformat()} — {_text(ordered[0].summary)}"]
 
     last_by_label: dict[str, str] = {}
     totals: dict[str, int] = {}
@@ -107,16 +116,16 @@ def render_ledger_section(
         got = _event_cents(e, kind.amount_field if kind else None)
         amount = ""
         if got:
-            amount = format_money(*got)
+            amount = _cell(format_money(*got))
             totals[got[1]] = totals.get(got[1], 0) + got[0]
         rows.append(
             f"| {e.date.isoformat()} | {_cell(label)} | {_cell(e.summary)} | {amount} | "
             f"{_source_cell(e.sources, page_path, raw_names)} |"
         )
     for label in sorted(last_by_label):
-        lines.append(f"Last {_line(label)}: {last_by_label[label]}")
+        lines.append(f"Last {_text(label)}: {last_by_label[label]}")
     for currency in sorted(totals):
-        lines.append(f"Total: {format_money(totals[currency], currency)}")
+        lines.append(f"Total: {_text(format_money(totals[currency], currency))}")
     # A list, so each fact renders on its own line.
     head = "\n".join(f"- {x}" for x in lines)
     header = "| Date | Kind | Summary | Amount | Source |"

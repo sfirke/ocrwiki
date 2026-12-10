@@ -113,3 +113,32 @@ def test_ledger_section_markers_survive_as_plain_text():
     md = "a\n\n<!-- ledger:start -->\nx\n<!-- ledger:end -->\n"
     html = render_page(md, "wiki/a.md", none_map)
     assert "<!--" not in html
+
+
+def test_image_inside_link_does_not_mis_nest():
+    for md in ("[![i](https://ok.example/i.png)](javascript:1)", "[![i](nope.md)](nope2.md)",
+               "[![i](https://ok.example/i.png)](https://ok.example/)"):
+        html = str(render_page(md, "wiki/a.md", none_map))
+        assert html.count("<a ") <= 1
+        assert html.count("<a ") == html.count("</a>")
+        assert html.count("<span") == html.count("</span>")
+        assert "<img" not in html
+    html = str(render_page("[![i](https://ok.example/i.png)](javascript:1)", "wiki/a.md", none_map))
+    assert html == '<p><span class="broken-link">i</span></p>\n'
+
+
+def test_markers_are_stripped_but_content_kept():
+    html = render_page("a\n\n<!-- ledger:start -->\nINSIDE\n<!-- ledger:end -->\n", "wiki/a.md",
+                       none_map)
+    assert "ledger:" not in html and "INSIDE" in html
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "//evil.example/x", "https://x.org", "x"])
+def test_link_map_result_is_revalidated(bad):
+    html = render_page("[t](b.md)", "wiki/a.md", lambda p: bad)
+    assert "<a " not in html and 'class="broken-link"' in html
+
+
+def test_image_alt_uses_text_not_raw_markdown():
+    html = render_page("![a *b* `c`](nope.md)", "wiki/a.md", none_map)
+    assert "a b c" in html and "*" not in html

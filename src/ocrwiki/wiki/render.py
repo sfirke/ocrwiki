@@ -14,6 +14,7 @@ from markdown_it.token import Token
 from markupsafe import Markup
 
 from ocrwiki.wiki.links import EXTERNAL_SCHEMES, has_scheme, make_parser, resolve, split_fragment
+from ocrwiki.wiki.sections import END, START
 
 
 def _html(content: str) -> Token:
@@ -33,48 +34,71 @@ def _rewrite_link(href: str, page_path: str, link_map: Callable[[str], str | Non
     if resolved is None:
         return None
     mapped = link_map(resolved)
-    if mapped is None:
+    if mapped is None or not mapped.startswith("/") or mapped.startswith("//"):
         return None
     return mapped + split_fragment(href)[1]
 
 
-def _image_to_link(tok: Token) -> list[Token]:
+def _alt_text(tok: Token) -> str:
+    text = "".join(
+        c.content for c in (tok.children or []) if c.type in ("text", "code_inline")
+    )
+    return text or "image"
+
+
+def _text_token(content: str) -> Token:
+    tok = Token("text", "", 0)
+    tok.content = content
+    return tok
+
+
+def _link_tokens(href: str, text: str) -> list[Token]:
     opener = Token("link_open", "a", 1)
-    opener.attrs = {"href": str(tok.attrGet("src") or "")}
-    text = Token("text", "", 0)
-    text.content = tok.content or "image"
-    return [opener, text, Token("link_close", "a", -1)]
+    opener.attrs = {"href": href}
+    return [opener, _text_token(text), Token("link_close", "a", -1)]
 
 
 def _rewrite_children(
     children: list[Token], page_path: str, link_map: Callable[[str], str | None]
 ) -> list[Token]:
-    expanded: list[Token] = []
-    for ch in children:
-        expanded.extend(_image_to_link(ch) if ch.type == "image" else [ch])
     out: list[Token] = []
-    broken = False
-    for ch in expanded:
-        if ch.type == "link_open":
+    stack: list[str] = []  # open wrapper per link: "a" or "span"
+    for ch in children:
+        if ch.type == "image":
+            if stack:  # never nest a link (or image) inside a link
+                out.append(_text_token(_alt_text(ch)))
+                continue
+            # Images are rendered as links, processed like any other link.
+            run = _link_tokens(str(ch.attrGet("src") or ""), _alt_text(ch))
+            out.extend(_rewrite_children(run, page_path, link_map))
+        elif ch.type == "link_open":
             final = _rewrite_link(str(ch.attrGet("href") or ""), page_path, link_map)
             if final is None:
-                broken = True
+                stack.append("span")
                 out.append(_html('<span class="broken-link">'))
                 continue
+            stack.append("a")
             ch.attrs = {"href": final}
             if has_scheme(final):
                 ch.attrSet("rel", "noopener noreferrer")
-        elif ch.type == "link_close" and broken:
-            broken = False
-            out.append(_html("</span>"))
-            continue
-        out.append(ch)
+            out.append(ch)
+        elif ch.type == "link_close":
+            if stack and stack.pop() == "span":
+                out.append(_html("</span>"))
+            else:
+                out.append(ch)
+        else:
+            out.append(ch)
     return out
 
 
 def render_page(
     markdown: str, page_path: str, link_map: Callable[[str], str | None]
 ) -> Markup:
+    # The generated-section markers are bookkeeping, not content.
+    markdown = "\n".join(
+        ln for ln in markdown.split("\n") if ln.strip() not in (START, END)
+    )
     md = make_parser()
     tokens = md.parse(markdown)
     for tok in tokens:

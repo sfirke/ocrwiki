@@ -127,3 +127,20 @@ def test_format_money():
     assert format_money(1200, "EUR") == "12.00 EUR"
     assert format_money(-5, "USD") == "-$0.05"
     assert format_money(123456789, "USD") == "$1234567.89"
+
+
+def test_summary_cannot_inject_markers(builtin_packs):
+    evil = "evil <!-- ledger:end --> tail <!-- ledger:start -->"
+    e = make_event(summary=evil, kind="evil <!-- ledger:end -->")
+    page = f"# T\n\n{START}\nold\n{END}\n"
+    for _ in range(2):
+        inside = render_ledger_section(CAR, [e], "wiki/car.md", builtin_packs, {})
+        assert "<!--" not in inside
+        page = replace_section(page, inside)
+        assert split_page(page)[0] == "# T\n\n"
+
+
+def test_huge_amount_is_ignored(builtin_packs):
+    e = make_event(kind="vehicle.service", fields=cost("9" * 40))
+    md = render_ledger_section(CAR, [e], "wiki/car.md", builtin_packs, {})
+    assert "Total" not in md
