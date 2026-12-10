@@ -73,10 +73,12 @@ class Registry:
 
     def find(self, query: str) -> list[Subject]:
         q = query.strip().lower()
-        return [
-            s
-            for s in self.subjects
-            if q == s.id.lower()
-            or q == s.name.lower()
-            or q in (a.lower() for a in s.aliases)
-        ]
+        exact: list[Subject] = []
+        partial: list[Subject] = []
+        for s in self.subjects:
+            names = [s.id.lower(), s.name.lower(), *(a.lower() for a in s.aliases)]
+            if q in names:
+                exact.append(s)
+            elif any(q in n for n in names):
+                partial.append(s)
+        return exact + partial

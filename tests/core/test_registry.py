@@ -57,6 +57,17 @@ def test_find_case_insensitive():
     assert reg.find("nothing") == []
 
 
+def test_find_substring_ordering_and_empty():
+    reg = Registry([
+        Subject(id="tires-snow", type="x.y", name="Snow set"),
+        Subject(id="tire", type="x.y", name="Tire"),
+        Subject(id="a-car", type="x.y", name="Car", aliases=["Automobile"]),
+    ])
+    assert [s.id for s in reg.find("TIRE")] == ["tire", "tires-snow"]
+    assert [s.id for s in reg.find("mobil")] == ["a-car"]
+    assert [s.id for s in reg.find("")] == ["a-car", "tire", "tires-snow"]
+
+
 def test_registry_round_trip(tmp_path):
     reg = _tree()
     text = reg.dump()
