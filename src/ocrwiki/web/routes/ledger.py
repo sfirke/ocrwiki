@@ -9,18 +9,23 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from ocrwiki.index import SORT_COLUMNS, LedgerFilter, LedgerResult
 from ocrwiki.web.deps import CurrentUser, get_state, render
-from ocrwiki.web.routes.subjects import wants_partial
+from ocrwiki.web.htmx import wants_partial
+from ocrwiki.web.routes.subjects import error_page
 from ocrwiki.wiki.sections import format_money
 
 router = APIRouter()
 
-FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
 CSV_HEADER = ["date", "subject", "kind", "category", "summary", "amount", "currency"]
+
+
+class BadQuery(Exception):
+    """A query parameter that is not valid (answered with a 400 page)."""
 
 
 @dataclass
@@ -50,7 +55,7 @@ def _date(request: Request, name: str) -> str:
         try:
             date.fromisoformat(raw)
         except ValueError:
-            raise HTTPException(400, f"{name} must be an ISO date (YYYY-MM-DD)") from None
+            raise BadQuery(f"{name} must be an ISO date (YYYY-MM-DD)") from None
     return raw
 
 
@@ -59,13 +64,13 @@ def parse_query(request: Request) -> Query:
     qp = request.query_params
     sort = qp.get("sort", "date")
     if sort not in SORT_COLUMNS:
-        raise HTTPException(400, "unknown sort column")
+        raise BadQuery("unknown sort column")
     desc = qp.get("desc", "1")
     if desc not in ("0", "1"):
-        raise HTTPException(400, "desc must be 0 or 1")
+        raise BadQuery("desc must be 0 or 1")
     subject = qp.get("subject", "").strip()
     if subject and subject not in state.ctx.registry():
-        raise HTTPException(400, "unknown subject")
+        raise BadQuery("unknown subject")
     kind = qp.get("kind", "").strip()
     category = qp.get("category", "").strip()
     date_from, date_to = _date(request, "from"), _date(request, "to")
@@ -93,7 +98,10 @@ def _sort_url(q: Query, column: str) -> str:
 
 @router.get("/ledger", response_class=HTMLResponse)
 def ledger(request: Request, user: CurrentUser) -> Response:
-    q, result = _query(request)
+    try:
+        q, result = _query(request)
+    except BadQuery as exc:
+        return error_page(request, "Bad request", str(exc), 400)
     registry = get_state(request).ctx.registry()
     headers = [(c, c.capitalize(), _sort_url(q, c)) for c in SORT_COLUMNS]
     context = {
@@ -116,7 +124,10 @@ def neutralise(text: str) -> str:
 
 @router.get("/ledger.csv")
 def ledger_csv(request: Request, user: CurrentUser) -> Response:
-    _, result = _query(request)
+    try:
+        _, result = _query(request)
+    except BadQuery as exc:
+        return error_page(request, "Bad request", str(exc), 400)
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_HEADER)
@@ -127,6 +138,6 @@ def ledger_csv(request: Request, user: CurrentUser) -> Response:
             neutralise(r.category or ""), neutralise(r.summary), amount, r.currency or "",
         ])
     return Response(
-        out.getvalue(), media_type="text/csv; charset=utf-8",
+        out.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="ledger.csv"'},
     )

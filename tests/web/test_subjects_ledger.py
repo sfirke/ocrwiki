@@ -108,7 +108,7 @@ def test_ledger_csv_and_formula_neutralised(client_with_data):
     r = web.get("/ledger.csv")
     assert r.headers["content-type"] == "text/csv; charset=utf-8"
     assert r.headers["content-disposition"] == 'attachment; filename="ledger.csv"'
-    rows = list(csv.reader(io.StringIO(r.text)))
+    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
     assert rows[0][0] == "date"
     summaries = [row[4] for row in rows[1:]]
     assert "'=HYPERLINK(\"http://x\")" in summaries
@@ -160,7 +160,7 @@ def test_topic_page(client_with_data):
 def test_files_path_traversal_404(client_logged_in):
     assert client_logged_in.get("/files/..%2f..%2fetc%2fpasswd").status_code == 404
     assert client_logged_in.get("/files/note/..%2f..%2fetc%2fpasswd").status_code == 404
-    assert client_logged_in.get("/files/staged/../../x").status_code == 404
+    assert client_logged_in.get("/files/staged/..%2f..%2fx").status_code == 404
 
 
 def test_files_bad_hash_404(client_with_data):
@@ -183,7 +183,7 @@ def test_serves_raw_pdf_with_headers(client_with_data):
     assert r.headers["content-disposition"] == f'inline; filename="{HASH}.pdf"'
     assert r.headers["x-content-type-options"] == "nosniff"
     csp = r.headers["content-security-policy"]
-    assert "sandbox" in csp and "default-src 'none'" in csp
+    assert csp == "default-src 'none'; frame-ancestors 'none'"
     # normal pages keep the app-wide policy
     page_csp = client_with_data.get("/ledger").headers["content-security-policy"]
     assert "script-src 'self'" in page_csp
@@ -225,3 +225,50 @@ def test_lfs_pointer_404(client_with_data):
         "version https://git-lfs.github.com/spec/v1\noid sha256:" + other + "\nsize 5\n")
     r = client_with_data.get(f"/files/{other}")
     assert r.status_code == 404 and "LFS" in r.text
+
+
+def test_csp_per_type(client_with_data):
+    staging = client_with_data.app.state.ocr.settings.staging_dir
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / f"{HASH}.png").write_bytes(b"\x89PNG")
+    for url in (f"/files/staged/{HASH}", f"/files/note/{NOTE_ID}"):
+        assert "sandbox" in client_with_data.get(url).headers["content-security-policy"]
+    assert "sandbox" not in client_with_data.get(f"/files/{HASH}").headers[
+        "content-security-policy"]
+
+
+def test_trailing_newline_rejected(client_with_data):
+    assert client_with_data.get(f"/files/{HASH}%0a").status_code == 404
+    assert client_with_data.get(f"/files/note/{NOTE_ID}%0a").status_code == 404
+
+
+def test_symlinked_directories_404(client_with_data, tmp_path):
+    root = client_with_data.root
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / f"{NOTE_ID}.md").write_text("x")
+    notes = root / "raw" / "notes"
+    for f in notes.iterdir():
+        f.unlink()
+    notes.rmdir()
+    notes.symlink_to(outside, target_is_directory=True)
+    assert client_with_data.get(f"/files/note/{NOTE_ID}").status_code == 404
+
+
+def test_csv_bom_and_extra_prefixes(client_with_data):
+    web = client_with_data
+    state = web.app.state.ocr
+    for i, summary in enumerate(["\nx", "＝cmd"]):
+        e = _event(date=date(2026, 7, 1 + i), summary=summary, fields={})
+        (web.root / event_path(e.id)).write_text(dump_event(e))
+    state.ctx.index.rebuild(web.root, state.ctx.packs)
+    r = web.get("/ledger.csv")
+    assert r.content.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+    summaries = [row[4] for row in rows[1:]]
+    assert "'\nx" in summaries and "'＝cmd" in summaries
+
+
+def test_ledger_400_is_html_page(client_with_data):
+    r = client_with_data.get("/ledger?sort=bogus")
+    assert r.status_code == 400 and "text/html" in r.headers["content-type"]

@@ -14,6 +14,7 @@ from ocrwiki.core.model import Subject
 from ocrwiki.core.registry import Registry
 from ocrwiki.web import flash as _flash  # noqa: F401  (registers the flash_message global)
 from ocrwiki.web.deps import CurrentUser, get_state, render
+from ocrwiki.web.htmx import wants_partial
 from ocrwiki.wiki.render import render_page
 
 router = APIRouter()
@@ -21,7 +22,7 @@ router = APIRouter()
 RAW_RE = re.compile(r"^raw/([0-9a-f]{64})\.(?:pdf|jpg|png|webp|heic)$")
 NOTE_RE = re.compile(r"^raw/notes/([0-9A-HJKMNP-TV-Z]{26})\.md$")
 TOPIC_PREFIX = "wiki/topics/"
-TOPIC_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+TOPIC_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HISTORY_LINES = 10
 
 
@@ -38,12 +39,12 @@ def make_link_map(registry: Registry) -> Callable[[str], str | None]:
             return f"/subjects/{pages[path]}"
         if path.startswith(TOPIC_PREFIX) and path.endswith(".md"):
             rest = path[len(TOPIC_PREFIX):-3]
-            if rest and all(TOPIC_SEGMENT.match(p) for p in rest.split("/")):
+            if rest and all(TOPIC_SEGMENT.fullmatch(p) for p in rest.split("/")):
                 return f"/topics/{rest}"
             return None
-        if m := RAW_RE.match(path):
+        if m := RAW_RE.fullmatch(path):
             return f"/files/{m.group(1)}"
-        if m := NOTE_RE.match(path):
+        if m := NOTE_RE.fullmatch(path):
             return f"/files/note/{m.group(1)}"
         return None
 
@@ -72,12 +73,6 @@ def tree(subjects: list[Subject]) -> list[dict[str, Any]]:
         else:
             roots.append(nodes[s.id])
     return roots
-
-
-def wants_partial(request: Request) -> bool:
-    return bool(request.headers.get("HX-Request")) and not request.headers.get(
-        "HX-History-Restore-Request"
-    )
 
 
 @router.get("/subjects", response_class=HTMLResponse)
@@ -125,12 +120,14 @@ def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Respon
 @router.get("/topics/{path:path}", response_class=HTMLResponse)
 def topic_page(path: str, request: Request, user: CurrentUser) -> Response:
     state = get_state(request)
-    if not all(TOPIC_SEGMENT.match(p) and ".." not in p for p in path.split("/")):
+    if not all(TOPIC_SEGMENT.fullmatch(p) and ".." not in p for p in path.split("/")):
         return error_page(request, "Not found", "No such topic.", 404)
     page_path = f"{TOPIC_PREFIX}{path}.md"
-    base = (state.ctx.root / "wiki" / "topics").resolve()
+    root = state.ctx.root.resolve()
+    topics = state.ctx.root / "wiki" / "topics"
     file = state.ctx.root / page_path
-    text = _read_text(file) if file.resolve().is_relative_to(base) else None
+    inside = topics.resolve() == root / "wiki" / "topics" and file.resolve().is_relative_to(root)
+    text = _read_text(file) if inside else None
     if text is None:
         return error_page(request, "Not found", "No such topic.", 404)
     body = render_page(text, page_path, make_link_map(state.ctx.registry()))
