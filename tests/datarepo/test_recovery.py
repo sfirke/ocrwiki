@@ -103,3 +103,34 @@ def test_failed_clone_move_rolls_back(settings_tmp, bare_remote, tmp_path, monke
 def test_remote_starting_with_dash_is_rejected(settings_tmp):
     with pytest.raises(BootstrapError):
         bootstrap(with_remote(settings_tmp, "--upload-pack=evil"))
+
+
+def test_marker_with_unreadable_repo_deletes_nothing(settings_tmp, monkeypatch):
+    repo = bootstrap(settings_tmp)
+    (repo.path / "keep.txt").write_text("x")
+    (settings_tmp.state_dir / "bootstrap-in-progress").touch()
+    real_run = GitRepo._run
+
+    def failing(self, *args, **kw):
+        if args[:1] == ("rev-parse",):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: dubious ownership")
+        return real_run(self, *args, **kw)
+
+    monkeypatch.setattr(GitRepo, "_run", failing)
+    with pytest.raises(BootstrapError, match="dubious ownership"):
+        bootstrap(settings_tmp)
+    assert (settings_tmp.data_dir / ".git").exists()
+    assert (settings_tmp.data_dir / "keep.txt").exists()
+
+
+def test_marker_with_unborn_repo_is_wiped_and_reinitialised(settings_tmp):
+    root = settings_tmp.data_dir
+    root.mkdir(parents=True)
+    run_git(root, "init", "-b", "main")
+    (root / "partial.txt").write_text("x")
+    settings_tmp.state_dir.mkdir()
+    (settings_tmp.state_dir / "bootstrap-in-progress").touch()
+    repo = bootstrap(settings_tmp)
+    assert repo.head()
+    assert not (root / "partial.txt").exists()
+    assert (root / ".gitattributes").exists()

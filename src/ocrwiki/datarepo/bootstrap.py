@@ -120,29 +120,40 @@ def bootstrap(settings: Settings) -> GitRepo:
         return _bootstrap_locked(root, remote, marker)
 
 
-def _head_ok(root: Path) -> bool:
-    proc = GitRepo(root)._run("rev-parse", "--verify", "-q", "HEAD", check=False)
-    return proc.returncode == 0
+def _git(root: Path, *args: str):
+    return GitRepo(root)._run(*args, check=False)
+
+
+def _unreadable(root: Path, proc) -> BootstrapError:
+    return BootstrapError(
+        "DATA_DIR has a git repo that can't be read: "
+        f"{redact(proc.stderr.strip()) or 'no commits (HEAD missing)'}"
+    )
 
 
 def _bootstrap_locked(root: Path, remote: str | None, marker: Path) -> GitRepo:
     # Deletion in the data dir happens only while our own crash marker proves
-    # an init/clone of ours was interrupted; a repo that merely looks odd is
-    # never touched.
+    # an init/clone of ours was interrupted, and then only when .git is absent
+    # or positively unborn (readable, no refs). A repo git can't read, or one
+    # that has refs, is never touched.
     if marker.exists():
-        if (root / ".git").exists() and _head_ok(root):
-            marker.unlink(missing_ok=True)  # it finished; only the marker is stale
+        if (root / ".git").exists():
+            proc = _git(root, "rev-parse", "--git-dir")
+            if proc.returncode != 0:
+                raise _unreadable(root, proc)
+            refs = _git(root, "for-each-ref")
+            if refs.returncode != 0:
+                raise _unreadable(root, refs)
+            if not refs.stdout.strip():
+                _wipe(root)
         else:
             _wipe(root)
-            marker.unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
     shutil.rmtree(root / _CLONE_TMP, ignore_errors=True)
     if (root / ".git").exists():
-        proc = GitRepo(root)._run("rev-parse", "--verify", "-q", "HEAD", check=False)
+        proc = _git(root, "rev-parse", "--verify", "-q", "HEAD")
         if proc.returncode != 0:
-            raise BootstrapError(
-                "DATA_DIR has a git repo that can't be read: "
-                f"{redact(proc.stderr.strip()) or 'no commits (HEAD missing)'}"
-            )
+            raise _unreadable(root, proc)
         return GitRepo(root)
     if any(p.name != ".ocrwiki" for p in root.iterdir()):
         raise BootstrapError(
