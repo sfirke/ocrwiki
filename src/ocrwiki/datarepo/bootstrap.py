@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import logging
 import shutil
 from pathlib import Path
@@ -114,20 +115,39 @@ def bootstrap(settings: Settings) -> GitRepo:
     settings.state_dir.mkdir(exist_ok=True)
     settings.staging_dir.mkdir(exist_ok=True)
     marker = settings.state_dir / _MARKER
-    with git_lock(root):
-        if marker.exists():  # a previous bootstrap was interrupted
+    with git_lock(root), open(settings.state_dir / "bootstrap.lock", "a") as lockfile:
+        fcntl.flock(lockfile, fcntl.LOCK_EX)  # also exclusive across processes
+        return _bootstrap_locked(root, remote, marker)
+
+
+def _head_ok(root: Path) -> bool:
+    proc = GitRepo(root)._run("rev-parse", "--verify", "-q", "HEAD", check=False)
+    return proc.returncode == 0
+
+
+def _bootstrap_locked(root: Path, remote: str | None, marker: Path) -> GitRepo:
+    # Deletion in the data dir happens only while our own crash marker proves
+    # an init/clone of ours was interrupted; a repo that merely looks odd is
+    # never touched.
+    if marker.exists():
+        if (root / ".git").exists() and _head_ok(root):
+            marker.unlink(missing_ok=True)  # it finished; only the marker is stale
+        else:
             _wipe(root)
             marker.unlink(missing_ok=True)
-        shutil.rmtree(root / _CLONE_TMP, ignore_errors=True)
-        if (root / ".git").exists():
-            repo = GitRepo(root)
-            if repo.head() is not None:
-                return repo
-            shutil.rmtree(root / ".git")  # no commits: never initialised
-        if any(p.name != ".ocrwiki" for p in root.iterdir()):
+    shutil.rmtree(root / _CLONE_TMP, ignore_errors=True)
+    if (root / ".git").exists():
+        proc = GitRepo(root)._run("rev-parse", "--verify", "-q", "HEAD", check=False)
+        if proc.returncode != 0:
             raise BootstrapError(
-                f"{root} contains files but is not a git repository; refusing to touch it"
+                "DATA_DIR has a git repo that can't be read: "
+                f"{redact(proc.stderr.strip()) or 'no commits (HEAD missing)'}"
             )
-        if remote and _remote_has_main(GitRepo(root), remote):
-            return _clone_into(root, remote, marker)
-        return _init_fresh(root, remote, marker)
+        return GitRepo(root)
+    if any(p.name != ".ocrwiki" for p in root.iterdir()):
+        raise BootstrapError(
+            f"{root} contains files but is not a git repository; refusing to touch it"
+        )
+    if remote and _remote_has_main(GitRepo(root), remote):
+        return _clone_into(root, remote, marker)
+    return _init_fresh(root, remote, marker)

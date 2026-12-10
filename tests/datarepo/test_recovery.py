@@ -1,10 +1,12 @@
 import shutil
+import subprocess
 
 import pytest
 from gitutil import run_git, with_remote
 
 from ocrwiki.config import load_settings
 from ocrwiki.datarepo.bootstrap import BootstrapError, bootstrap
+from ocrwiki.datarepo.git import GitRepo
 
 pytestmark = pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs not installed")
 
@@ -28,12 +30,37 @@ def test_failed_init_rolls_back_and_next_start_recovers(settings_tmp, monkeypatc
     assert (root / ".gitattributes").exists()
 
 
-def test_git_dir_without_commits_is_reinitialised(settings_tmp):
+def test_git_dir_without_commits_is_never_deleted(settings_tmp):
     settings_tmp.data_dir.mkdir(parents=True)
     run_git(settings_tmp.data_dir, "init", "-b", "main")
+    with pytest.raises(BootstrapError):
+        bootstrap(settings_tmp)
+    assert (settings_tmp.data_dir / ".git").exists()
+
+
+def test_unreadable_repo_is_never_deleted(settings_tmp, monkeypatch):
     repo = bootstrap(settings_tmp)
-    assert repo.head()
-    assert (settings_tmp.data_dir / ".gitattributes").exists()
+    (repo.path / "keep.txt").write_text("x")
+    real_run = GitRepo._run
+
+    def failing(self, *args, **kw):
+        if args[:1] == ("rev-parse",):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: detected dubious ownership")
+        return real_run(self, *args, **kw)
+
+    monkeypatch.setattr(GitRepo, "_run", failing)
+    with pytest.raises(BootstrapError, match="dubious ownership"):
+        bootstrap(settings_tmp)
+    assert (settings_tmp.data_dir / ".git").exists()
+    assert (settings_tmp.data_dir / "keep.txt").exists()
+
+
+def test_stale_marker_with_valid_repo_wipes_nothing(settings_tmp):
+    repo = bootstrap(settings_tmp)
+    head = repo.head()
+    (settings_tmp.state_dir / "bootstrap-in-progress").touch()
+    assert bootstrap(settings_tmp).head() == head
+    assert not (settings_tmp.state_dir / "bootstrap-in-progress").exists()
 
 
 def test_crash_leftovers_are_cleaned_at_next_start(settings_tmp):
