@@ -39,6 +39,9 @@ def test_sniff():
     assert sniff(b"\x00\x00\x00\x18ftypheic") == "heic"
     assert sniff(b"\x00\x00\x00\x18ftypmif1") == "heic"
     assert sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
+    assert sniff(b"\x00\x00\x00\x18ftypmsf1") == "heic"
+    assert sniff(b"\x00\x00\x00\x18ftyphevc") == "heic"
+    assert sniff(b"\x00\x00\x00\x18ftypqt  ") is None
     assert sniff(b"") is None
 
 
@@ -166,3 +169,12 @@ def test_schema_without_categories_and_hidden_packs(builtin_packs):
     hidden.hidden = True
     props = builtin_packs.extraction_schema()["properties"]["items"]["items"]["properties"]
     assert not any(k.startswith(hidden.name + ".") for k in props["event_kind"]["enum"])
+
+
+def test_image_over_pixel_limit_rejected_without_global_state(docs, monkeypatch):
+    from ocrwiki.ai import extract as mod
+
+    data = (docs / "receipt.heic").read_bytes()  # 6 MP
+    monkeypatch.setattr(mod, "MAX_PIXELS", 4_000_000)  # image is between 1x and 2x the limit
+    with pytest.raises(ExtractError, match=r"could not read image: too large \(6 MP\)"):
+        model_image(data)

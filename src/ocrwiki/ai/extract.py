@@ -7,7 +7,6 @@ import hashlib
 import io
 import subprocess
 import tempfile
-import warnings
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,7 +24,8 @@ MIN_CHARS_PER_PAGE = 40
 SUBPROCESS_TIMEOUT = 60
 
 pillow_heif.register_heif_opener()
-Image.MAX_IMAGE_PIXELS = 100_000_000  # larger images raise DecompressionBombError
+MAX_PIXELS = 100_000_000
+Image.MAX_IMAGE_PIXELS = 2 * MAX_PIXELS  # Pillow backstop; _to_jpeg enforces MAX_PIXELS
 
 UsageCb = Callable[[str, str, Usage], None]
 
@@ -46,6 +46,11 @@ class ExtractError(Exception):
     pass
 
 
+_HEIC_BRANDS = {
+    b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1", b"msf1",
+}
+
+
 def sniff(data: bytes) -> str | None:
     if data.startswith(b"%PDF-"):
         return "pdf"
@@ -53,7 +58,7 @@ def sniff(data: bytes) -> str | None:
         return "jpg"
     if data.startswith(b"\x89PNG"):
         return "png"
-    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+    if data[4:8] == b"ftyp" and data[8:12] in _HEIC_BRANDS:
         return "heic"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
@@ -106,23 +111,17 @@ def pdf_page_images(path: Path, max_pages: int = MAX_PAGES) -> list[bytes]:
 def model_image(data: bytes) -> tuple[str, str]:
     """Re-encode any supported image as a JPEG (long side <= 1568 px) for the model."""
     try:
-        with warnings.catch_warnings():
-            # Pillow only warns between 1x and 2x the pixel limit; reject that range too
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            jpeg = _to_jpeg(data)
-    except (
-        Image.DecompressionBombError,
-        Image.DecompressionBombWarning,
-        UnidentifiedImageError,
-        OSError,
-        ValueError,
-    ) as exc:
+        jpeg = _to_jpeg(data)
+    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
         raise ExtractError(f"could not read image: {exc}") from exc
     return "image/jpeg", base64.b64encode(jpeg).decode("ascii")
 
 
 def _to_jpeg(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data)) as img:
+        w, h = img.size
+        if w * h > MAX_PIXELS:
+            raise ValueError(f"too large ({w * h / 1e6:.0f} MP)")
         img.draft("RGB", (MAX_LONG_SIDE * 2, MAX_LONG_SIDE * 2))  # cheap JPEG downscale
         img = ImageOps.exif_transpose(img).convert("RGB")
         img.thumbnail((MAX_LONG_SIDE, MAX_LONG_SIDE))
@@ -164,6 +163,11 @@ def _system_prompt(packs: PackSet) -> str:
     )
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 def extract(
     provider: Provider,
     settings: Settings,
@@ -172,8 +176,7 @@ def extract(
     ext: str,
     usage_cb: UsageCb,
 ) -> Extracted:
-    data = path.read_bytes()
-    warnings: list[str] = []
+    notes: list[str] = []
     text = pdf_text(path) if ext == "pdf" else ""
     if text:
         method = "text-layer"
@@ -182,12 +185,12 @@ def extract(
         if ext == "pdf":
             pages = pdf_pages(path)
             if pages > MAX_PAGES:
-                warnings.append(f"only the first {MAX_PAGES} of {pages} pages were read")
+                notes.append(f"only the first {MAX_PAGES} of {pages} pages were read")
             images = pdf_page_images(path, MAX_PAGES)
             if not images:
                 raise ExtractError("could not render any pages from the PDF")
         else:
-            images = [data]
+            images = [path.read_bytes()]
         text = _transcribe(provider, settings, images, usage_cb)
 
     fields, usage = provider.json(
@@ -198,8 +201,8 @@ def extract(
     )
     usage_cb("extract", settings.extract_model, usage)
     fields = dict(fields)
-    if warnings:
-        fields["_warnings"] = warnings
+    if notes:
+        fields["_warnings"] = notes
     return Extracted(
-        hash=hashlib.sha256(data).hexdigest(), text=text, fields=fields, method=method
+        hash=_sha256(path), text=text, fields=fields, method=method
     )
