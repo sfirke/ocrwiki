@@ -55,6 +55,12 @@ def test_slugify_and_unique_id():
     assert unique_id("snow-tires", {"snow-tires"}) == "snow-tires-2"
     assert unique_id("snow-tires", {"snow-tires", "snow-tires-2"}) == "snow-tires-3"
     assert unique_id("a", set()) == "a"
+    assert unique_id("topics", set()) == "topics-2"
+
+
+def test_topics_subject_id_is_reserved():
+    with pytest.raises(ValidationError, match="reserved"):
+        Subject(id="topics", type="x.y", name="Topics")
 
 
 def test_new_ulid_shape():

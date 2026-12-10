@@ -17,6 +17,7 @@ from ocrwiki.proposals.changeset import (
 from ocrwiki.proposals.checks import (
     CheckError,
     approval_errors,
+    decide,
     planned_registry,
     planned_tree,
     run_checks,
@@ -369,9 +370,10 @@ def _house_cs():
     )
 
 
-def test_rename_new_subject(registry):
+def test_rename_new_subject(registry, builtin_packs):
     cs = _house_cs()
-    out = cs.rename_new_subject("new-house", "Home", taken={s.id for s in registry.subjects})
+    out = cs.rename_new_subject("new-house", "Home", taken=set(), registry=registry,
+                                packs=builtin_packs)
     assert out is not cs and cs.new_subjects[0].subject.id == "new-house"  # pure
     house, boiler = (ns.subject for ns in out.new_subjects)
     assert (house.id, house.name) == ("home-2", "Home")
@@ -381,16 +383,16 @@ def test_rename_new_subject(registry):
         "wiki/home-2.md", "wiki/home-2/boiler.md", "wiki/topics/heat.md"]
 
 
-def test_rename_avoids_other_new_ids():
+def test_rename_avoids_other_new_ids(registry, builtin_packs):
     cs = _house_cs()
-    out = cs.rename_new_subject("new-house", "Boiler", taken=set())
+    out = cs.rename_new_subject("new-house", "Boiler", set(), registry, builtin_packs)
     assert out.new_subjects[0].subject.id == "boiler-2"
 
 
-def test_rename_rewrites_reference_fields(builtin_packs):
+def test_rename_rewrites_reference_fields(registry, builtin_packs):
     cs = Changeset(new_subjects=[NewSubject(subject=MIDAS)],
                    events=[oil_change(fields={"shop": "midas"})])
-    out = cs.rename_new_subject("midas", "Midas Muffler", taken=set(), packs=builtin_packs)
+    out = cs.rename_new_subject("midas", "Midas Muffler", set(), registry, builtin_packs)
     assert out.events[0].fields["shop"] == "midas-muffler"
 
 
@@ -420,7 +422,94 @@ def test_approval_errors_reports_undecided(make_repo, registry, builtin_packs):
     assert "midas" in errors[0].message
 
 
-@pytest.mark.parametrize("bad", ["../x", "a/b", ""])
+@pytest.mark.parametrize("bad", ["../x", "a/b", "", ".", "..", ".hidden", "a\\b"])
 def test_raw_file_names_are_safe(bad):
     with pytest.raises(ValueError):
         RawFile(hash=H, ext="pdf", staged_name=bad)
+
+
+# ------------------------------------------------------------ fix round 1
+
+
+def test_decide_returns_the_decided_changeset(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects, raw=[f"{H}.pdf"])
+    cs = Changeset(
+        new_subjects=[NewSubject(subject=MIDAS, decision="match", match_to="joes-garage")],
+        events=[oil_change(fields={"shop": "midas"})],
+        page_edits=[PageEdit(path="wiki/midas.md", base_sha256=None,
+                             content=f"# Midas\n{START}\n{END}\n")],
+    )
+    decided, errors = decide(root, cs, registry, builtin_packs)
+    assert errors == []
+    assert decided.new_subjects == [] and decided.page_edits == []
+    assert decided.events[0].fields["shop"] == "joes-garage"
+    assert cs.events[0].fields["shop"] == "midas"  # input untouched
+
+
+def test_rename_never_moves_committed_page_edits(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    clash = Subject(id="car", type="vehicle.vehicle", name="Car")
+    committed_edit = edit(root, "wiki/car.md", (root / "wiki/car.md").read_text() + "More.\n")
+    cs = Changeset(new_subjects=[NewSubject(subject=clash)], page_edits=[committed_edit])
+    out = cs.rename_new_subject("car", "Second Car", set(), registry, builtin_packs)
+    assert out.new_subjects[0].subject.id == "second-car"
+    assert [p.path for p in out.page_edits] == ["wiki/car.md"]
+
+
+def test_nested_matches_land_under_the_final_parent(registry_with_furnace, builtin_packs):
+    house = Subject(id="new-house", type="home.property", name="New House")
+    boiler = Subject(id="boiler", type="home.appliance", name="Boiler", parent="new-house")
+    valve = Subject(id="valve", type="home.appliance", name="Valve", parent="boiler")
+    cs = Changeset(
+        new_subjects=[NewSubject(subject=house, decision="match", match_to="home"),
+                      NewSubject(subject=boiler, decision="match", match_to="furnace"),
+                      NewSubject(subject=valve, decision="accept")],
+        page_edits=[
+            PageEdit(path="wiki/new-house/boiler.md", base_sha256=None, content="x"),
+            PageEdit(path="wiki/new-house/boiler/valve.md", base_sha256=None, content="y"),
+        ],
+    )
+    # the order of the matches must not matter
+    for case in (cs, cs.model_copy(update={"new_subjects": cs.new_subjects[::-1]})):
+        out = case.apply_subject_decisions(registry_with_furnace, builtin_packs)
+        assert [ns.subject.id for ns in out.new_subjects] == ["valve"]
+        assert out.new_subjects[0].subject.parent == "furnace"
+        assert [p.path for p in out.page_edits] == ["wiki/home/furnace/valve.md"]
+
+
+def test_rename_never_produces_reserved_id(registry, builtin_packs):
+    cs = Changeset(new_subjects=[NewSubject(subject=MIDAS)])
+    out = cs.rename_new_subject("midas", "Topics", set(), registry, builtin_packs)
+    assert out.new_subjects[0].subject.id == "topics-2"
+
+
+def test_planned_registry_order_matches_checks(make_repo, registry, builtin_packs):
+    # a child listed before its parent: both paths build the registry parents first
+    house = Subject(id="new-house", type="home.property", name="New House")
+    boiler = Subject(id="boiler", type="home.appliance", name="Boiler", parent="new-house")
+    cs = Changeset(new_subjects=[NewSubject(subject=boiler, decision="accept"),
+                                 NewSubject(subject=house, decision="accept")])
+    reg = planned_registry(registry, cs)
+    assert reg.page_path("boiler") == "wiki/new-house/boiler.md"
+    root = make_repo(subjects=registry.subjects)
+    assert run_checks(root, cs, registry, builtin_packs) == []
+    tree = planned_tree(root, cs, registry, builtin_packs)
+    assert "wiki/new-house/boiler.md" in tree
+
+
+@pytest.mark.parametrize("bad", ["../../wiki/car", "x", "/etc/passwd"])
+def test_removed_event_ids_must_be_ulids(bad):
+    with pytest.raises(ValueError):
+        Changeset(removed_events=[bad])
+
+
+@pytest.mark.parametrize("path", ["wiki/topics/../../.git/config", "/etc/passwd",
+                                  "wiki/../../outside.md"])
+@pytest.mark.parametrize("base", [None, "0" * 64])
+def test_unsafe_page_paths_are_rejected(make_repo, registry, builtin_packs, path, base):
+    root = make_repo(subjects=registry.subjects)
+    cs = Changeset(page_edits=[PageEdit(path=path, base_sha256=base, content="x")])
+    errors = run_checks(root, cs, registry, builtin_packs)
+    assert set(codes(errors)) <= {"page_count", "stale"}
+    assert any(e.code == "page_count" and "not a valid page path" in e.message
+               for e in errors)

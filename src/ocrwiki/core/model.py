@@ -7,8 +7,11 @@ import re
 from datetime import date
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ulid import ULID
+
+# Subject ids nothing may use: wiki/topics/ holds the pages that belong to no subject.
+RESERVED_IDS = frozenset({"topics"})
 
 SourceRef = Annotated[
     str, Field(pattern=r"^(sha256:[0-9a-f]{64}|note:[0-9A-HJKMNP-TV-Z]{26})$")
@@ -25,6 +28,13 @@ class Subject(BaseModel):
     parent: str | None = None
     fields: dict[str, Any] = {}
     extra: dict[str, Any] = {}
+
+    @field_validator("id")
+    @classmethod
+    def _not_reserved(cls, v: str) -> str:
+        if v in RESERVED_IDS:
+            raise ValueError(f"subject id {v!r} is reserved")
+        return v
 
 
 class Event(BaseModel):
@@ -52,6 +62,8 @@ def slugify(name: str) -> str:
 
 
 def unique_id(base: str, taken: set[str]) -> str:
+    """``base``, else ``base-2``, ``base-3``...: never in ``taken`` or a reserved id."""
+    taken = set(taken) | RESERVED_IDS
     if base not in taken:
         return base
     n = 2

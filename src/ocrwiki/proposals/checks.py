@@ -14,10 +14,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from ocrwiki.core.model import Event, dump_event, event_path, load_event
+from ocrwiki.core.model import Event, Subject, dump_event, event_path, load_event
 from ocrwiki.core.registry import Registry
 from ocrwiki.packs.loader import PackSet
-from ocrwiki.proposals.changeset import Changeset, extracted_files
+from ocrwiki.proposals.changeset import Changeset, build_registry, extracted_files
 from ocrwiki.wiki.links import extract_links, resolve
 from ocrwiki.wiki.sections import (
     END,
@@ -46,16 +46,25 @@ def _sorted(errors: list[CheckError]) -> list[CheckError]:
     return sorted(set(errors), key=lambda e: (e.code, e.path or "", e.message))
 
 
+
 # --------------------------------------------------------------- registry
 
 
+def _kept_subjects(cs: Changeset) -> list[Subject]:
+    return [ns.subject for ns in cs.new_subjects if ns.decision != "match"]
+
+
 def planned_registry(registry: Registry, cs: Changeset) -> Registry:
-    """The committed registry plus every new subject not decided "match".
+    """The committed registry plus every new subject not decided "match", added in
+    the same (topological) order the checks use.
 
     Raises ValueError if a new subject clashes or has an unknown parent.
     """
-    return Registry([*registry.subjects,
-                     *(ns.subject for ns in cs.new_subjects if ns.decision != "match")])
+    reg, skipped = build_registry(registry, _kept_subjects(cs))
+    if skipped:
+        s, reason = skipped[0]
+        raise ValueError(f"new subject {s.id!r}: {reason}")
+    return reg
 
 
 def _lenient_registry(
@@ -69,44 +78,18 @@ def _lenient_registry(
         errors.append(CheckError(code="invalid_subject", path=SUBJECTS_PATH,
                                  message=f"new subject {sid!r}: {msg}"))
 
-    seen: set[str] = set()
-    todo = []
     for ns in cs.new_subjects:
-        s = ns.subject
-        if ns.decision == "match":
-            if not ns.match_to or ns.match_to not in registry:
-                err(s.id, f"decided \"match\" but match_to {ns.match_to!r} "
-                          "is not an existing subject")
-            continue
-        if s.id in registry or s.id in seen:
-            err(s.id, f"id {s.id!r} is already taken; pick another id")
-            seen.add(s.id)
-            continue
-        seen.add(s.id)
-        todo.append(s)
-
-    reg = Registry(registry.subjects)
-    progress = True
-    while todo and progress:
-        progress = False
-        for s in list(todo):
-            if s.parent is None or s.parent in reg:
-                reg.add(s)
-                todo.remove(s)
-                progress = True
-    for s in todo:
-        if s.parent in seen:
-            err(s.id, f"parent {s.parent!r} could not be added (see its error, or a cycle)")
-        else:
-            err(s.id, f"unknown parent {s.parent!r}")
-
-    for ns in cs.new_subjects:
-        s = ns.subject
-        if ns.decision != "match" and reg.get(s.id) is s:
+        if ns.decision == "match" and (not ns.match_to or ns.match_to not in registry):
+            err(ns.subject.id, f"decided \"match\" but match_to {ns.match_to!r} "
+                               "is not an existing subject")
+    reg, skipped = build_registry(registry, _kept_subjects(cs))
+    for s, reason in skipped:
+        err(s.id, reason)
+    for s in _kept_subjects(cs):
+        if reg.get(s.id) is s:
             for msg in packs.validate_subject(s, reg):
                 err(s.id, msg)
     return reg, errors
-
 
 # ------------------------------------------------------------ planned tree
 
@@ -418,11 +401,14 @@ def run_checks(
     return _sorted(errors)
 
 
-def approval_errors(
+def decide(
     repo_root: Path, cs: Changeset, registry: Registry, packs: PackSet
-) -> list[CheckError]:
-    """The checks an approval must pass: ``run_checks`` after the subject decisions
-    are applied, plus one ``undecided_subject`` per new subject still pending."""
+) -> tuple[Changeset, list[CheckError]]:
+    """Apply the subject decisions and check the result for approval.
+
+    Returns the decided changeset (the one to write) and its errors: ``run_checks``
+    on that same object plus one ``undecided_subject`` per new subject still pending.
+    """
     decided = cs.apply_subject_decisions(registry, packs)
     errors = run_checks(repo_root, decided, registry, packs)
     for ns in decided.undecided_subjects():
@@ -431,4 +417,11 @@ def approval_errors(
             code="undecided_subject", path=SUBJECTS_PATH,
             message=f"new subject {s.id!r} ({s.name}) needs a decision: accept, rename "
                     "or match it to an existing subject"))
-    return _sorted(errors)
+    return decided, _sorted(errors)
+
+
+def approval_errors(
+    repo_root: Path, cs: Changeset, registry: Registry, packs: PackSet
+) -> list[CheckError]:
+    """The errors half of ``decide``."""
+    return decide(repo_root, cs, registry, packs)[1]
