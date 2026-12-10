@@ -28,6 +28,7 @@ from ocrwiki.appdb import Proposal, User
 from ocrwiki.core.model import Event
 from ocrwiki.core.registry import Registry
 from ocrwiki.datarepo.git import GitError, redact
+from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
 from ocrwiki.proposals.apply import (
     ApplyError,
     ApplyResult,
@@ -52,7 +53,7 @@ IMAGE_EXTS = frozenset({"jpg", "png", "heic", "webp"})
 DEFAULT_CURRENCY = "USD"
 MAX_NAME_CHARS = 200
 MAX_SUMMARY_CHARS = 500
-_AMOUNT = re.compile(r"^-?[0-9]+(\.[0-9]{1,2})?$")
+_AMOUNT = re.compile(MONEY_AMOUNT_PATTERN)
 
 DIRTY = "The data folder has changes made outside the app; commit or discard them first"
 EMPTY = ("Nothing to commit: the data folder already holds everything this proposal "

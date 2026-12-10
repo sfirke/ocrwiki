@@ -186,3 +186,13 @@ def test_source_pattern_rejects_trailing_newline():
     ref = "note:" + "0" * 26
     assert re.search(_SOURCE_PATTERN, ref)
     assert not re.search(_SOURCE_PATTERN, ref + "\n")
+
+
+@pytest.mark.parametrize("amount,ok", [
+    ("999999999999", True), ("-999999999999.5", True), ("9999999999999", False),
+    ("99999999999999999999", False),
+])
+def test_money_amount_is_capped_at_twelve_digits(builtin_packs, registry, amount, ok):
+    e = make_event(kind="vehicle.service",
+                   fields={"cost": {"amount": amount, "currency": "USD"}})
+    assert (builtin_packs.validate_event(e, registry) == []) is ok

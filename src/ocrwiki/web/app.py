@@ -30,9 +30,9 @@ from ocrwiki.web.deps import (
     LoginRequired,
     csrf_protect,
     load_packs,
-    rebuild_index,
     redirect,
     render,
+    startup_index,
 )
 from ocrwiki.web.routes import auth, files, ingest, ledger, review, subjects
 
@@ -96,7 +96,7 @@ def create_app(
         # undo (or finish) an interrupted approval and requeue interrupted jobs first,
         # so the index is built from the recovered tree; all before serving requests
         state.startup_recovery()
-        rebuild_index(index, settings.data_dir, packs)
+        app.state.index_errors = startup_index(index, settings.data_dir, packs)
         token = ensure_setup_token(db)
         if token:
             log.warning("Setup token: %s  (open /setup)", token)
@@ -120,6 +120,7 @@ def create_app(
     app.state.login_limiter = LoginLimiter()
     app.state.user_login_limiter = LoginLimiter(max_failures=USER_MAX_FAILURES)
     app.state.pack_errors = []
+    app.state.index_errors = []
     app.add_middleware(SecurityHeaders)
 
     @app.exception_handler(LoginRequired)

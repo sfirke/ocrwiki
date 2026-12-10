@@ -76,7 +76,16 @@ class Hit:
     snippet: str
 
 
+_MAX_CENTS = 2**63  # SQLite INTEGER is signed 64-bit
+
+
+class _AmountTooLarge(Exception):
+    pass
+
+
 def _cents(value: Any) -> tuple[int, str] | None:
+    """(cents, currency) of a money value; None if it has none. Raises
+    ``_AmountTooLarge`` for an amount SQLite cannot store."""
     if not isinstance(value, dict):
         return None
     try:
@@ -84,6 +93,8 @@ def _cents(value: Any) -> tuple[int, str] | None:
         cents = int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
     except (KeyError, InvalidOperation, ValueError):
         return None
+    if abs(cents) >= _MAX_CENTS:
+        raise _AmountTooLarge(str(value["amount"]))
     currency = value.get("currency")
     if not currency:
         return None
@@ -124,6 +135,7 @@ class Index:
         errors: list[str] = []
 
         event_rows: list[tuple[Any, ...]] = []
+        seen: set[str] = set()
         fts_rows: list[tuple[str, str, str, str]] = []
         events_dir = root / "ledger" / "events"
         for f in sorted(events_dir.glob("*.json")) if events_dir.is_dir() else []:
@@ -134,10 +146,21 @@ class Index:
                 log.warning("skipping event file %s: %s", rel, exc)
                 errors.append(rel)
                 continue
+            if e.id in seen:  # a copied file: the first one (by file name) wins
+                log.warning("skipping event file %s: duplicate event id %s", rel, e.id)
+                errors.append(rel)
+                continue
+            seen.add(e.id)
             amount = cur = None
             kind = packs.event_kind(e.kind)
             if kind is not None and kind.amount_field:
-                got = _cents(e.fields.get(kind.amount_field))
+                try:
+                    got = _cents(e.fields.get(kind.amount_field))
+                except _AmountTooLarge as exc:
+                    log.warning("ignoring the amount of event file %s: %s is too large",
+                                rel, exc)
+                    errors.append(rel)
+                    got = None
                 if got:
                     amount, cur = got
             event_rows.append((
@@ -156,6 +179,17 @@ class Index:
             text = f.read_text(encoding="utf-8", errors="replace")
             fts_rows.append(("doc", f"sha256:{f.stem}", _first_line(text), text))
 
+        subject_rows = [(s.id, s.type, s.name, s.parent, s.model_dump_json())
+                        for s in registry.subjects]
+        self._replace(subject_rows, event_rows, fts_rows)
+        self.last_rebuild_errors = errors
+
+    def create_empty(self) -> None:
+        """An index with no rows (the fallback when the repo cannot be indexed)."""
+        self._replace([], [], [])
+
+    def _replace(self, subject_rows: list[tuple[Any, ...]], event_rows: list[tuple[Any, ...]],
+                 fts_rows: list[tuple[str, str, str, str]]) -> None:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -163,18 +197,13 @@ class Index:
                     conn.execute(f"DROP TABLE IF EXISTS {table}")
                 for stmt in _SCHEMA:
                     conn.execute(stmt)
-                conn.executemany(
-                    "INSERT INTO subjects VALUES (?,?,?,?,?)",
-                    [(s.id, s.type, s.name, s.parent, s.model_dump_json())
-                     for s in registry.subjects],
-                )
+                conn.executemany("INSERT INTO subjects VALUES (?,?,?,?,?)", subject_rows)
                 conn.executemany("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?)", event_rows)
                 conn.executemany("INSERT INTO fts VALUES (?,?,?,?)", fts_rows)
                 conn.execute("COMMIT")
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
-        self.last_rebuild_errors = errors
 
     def subjects(self) -> list[Subject]:
         with self._connect() as conn:

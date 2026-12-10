@@ -275,6 +275,7 @@ def banners(request: Request) -> list[str]:
     if push is not None and push.get("ok") is False:
         out.append(f"Last push failed: {push.get('error') or 'unknown error'}")
     out.extend(f"Pack error: {e}" for e in request.app.state.pack_errors)
+    out.extend(getattr(request.app.state, "index_errors", []))
     return out
 
 
@@ -303,15 +304,46 @@ def render(
 
 
 # -- packs --------------------------------------------------------------------------
+def _delete_index_files(index: Index) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        index.path.with_name(index.path.name + suffix).unlink(missing_ok=True)
+
+
 def rebuild_index(index: Index, root: Path, packs: PackSet) -> None:
     """Rebuild the query cache; a corrupt index.db is deleted and built again."""
     try:
         index.rebuild(root, packs)
     except sqlite3.DatabaseError as exc:
         log.warning("index.db is unreadable (%s); deleting and rebuilding it", exc)
-        for suffix in ("", "-wal", "-shm"):
-            index.path.with_name(index.path.name + suffix).unlink(missing_ok=True)
+        _delete_index_files(index)
         index.rebuild(root, packs)
+
+
+def startup_index(index: Index, root: Path, packs: PackSet) -> list[str]:
+    """Build the index at startup without ever stopping the app from starting.
+
+    On any error index.db is deleted and built once more; if that fails too the app
+    starts with an empty index. Returns messages for the banner ([] when it worked).
+    """
+    try:
+        rebuild_index(index, root, packs)
+        return []
+    except Exception:
+        log.exception("index rebuild failed; deleting index.db and trying once more")
+    try:
+        _delete_index_files(index)
+        index.rebuild(root, packs)
+        return []
+    except Exception as exc:
+        log.exception("index rebuild failed again; starting with an empty index")
+        message = f"Index could not be built ({type(exc).__name__}: {exc}); " \
+                  "search and the ledger are empty until it is"
+    try:
+        _delete_index_files(index)
+        index.create_empty()
+    except Exception:
+        log.exception("could not even create an empty index")
+    return [message]
 
 
 def load_packs(app: FastAPI, settings: Settings) -> PackSet:
@@ -328,4 +360,5 @@ def reload_packs(app: FastAPI) -> None:
     state: AppState = app.state.ocr
     packs = load_packs(app, state.settings)
     rebuild_index(state.ctx.index, state.settings.data_dir, packs)
+    app.state.index_errors = []
     state.ctx.packs = packs

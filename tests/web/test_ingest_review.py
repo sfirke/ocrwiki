@@ -611,3 +611,12 @@ def test_edit_text_follows_a_moved_page(web, pdf_bytes, run_jobs, fake_provider,
                        "content": content.replace("# Blower", "# Blower\n\nVariable speed.")},
                  headers=hx(web))
     assert r.status_code == 200 and "+Variable speed." in r.text
+
+
+@pytest.mark.parametrize("amount,ok", [("999999999999.99", True), ("9999999999999", False)])
+def test_inline_amount_is_capped_at_twelve_digits(web, ready_proposal, amount, ok):
+    eid = cs_of(web, ready_proposal).events[0].id
+    r = web.post(f"/review/{ready_proposal}/event/{eid}", data={"amount": amount},
+                 headers=hx(web))
+    assert r.status_code == 200
+    assert ("Enter an amount like 12.50" in r.text) is not ok

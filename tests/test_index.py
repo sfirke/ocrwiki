@@ -189,3 +189,28 @@ def test_readers_during_rebuild(tmp_path, registry, builtin_packs, events):
         idx.rebuild(root, builtin_packs)
     t.join()
     assert errors == []
+
+
+def test_huge_amount_is_skipped_not_fatal(tmp_path, registry, builtin_packs):
+    root = tmp_path / "repo"
+    ev = make_event(subject="car", kind="vehicle.service",
+                    fields={"cost": money("99999999999999999999")})
+    write_repo(root, registry, [ev])
+    idx = Index(tmp_path / "index.db")
+    idx.rebuild(root, builtin_packs)
+    [row] = idx.ledger(LedgerFilter()).rows
+    assert (row.amount_cents, row.currency) == (None, None)
+    assert idx.last_rebuild_errors == [f"ledger/events/{ev.id}.json"]
+
+
+def test_duplicate_event_ids_keep_the_first(tmp_path, registry, builtin_packs, events):
+    root = tmp_path / "repo"
+    write_repo(root, registry, events[:1])
+    copy = root / "ledger" / "events" / "zz-copy.json"
+    copy.write_text(dump_event(events[0].model_copy(update={"summary": "Copy"})))
+    idx = Index(tmp_path / "index.db")
+    idx.rebuild(root, builtin_packs)
+    [row] = idx.ledger(LedgerFilter()).rows
+    assert row.summary == "Oil change"
+    assert idx.last_rebuild_errors == ["ledger/events/zz-copy.json"]
+    assert [h.ref for h in idx.search("Copy")] == []

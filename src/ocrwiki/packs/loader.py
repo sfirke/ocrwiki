@@ -22,6 +22,8 @@ LEDGER_END = "<!-- ledger:end -->"
 NOTE_KIND = "note"
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# at most 12 integer digits and 1-2 decimals (fits SQLite's 64-bit cents easily)
+MONEY_AMOUNT_PATTERN = r"^-?[0-9]{1,12}(\.[0-9]{1,2})?\Z"
 _SOURCE_PATTERN = r"^(sha256:[0-9a-f]{64}|note:[0-9A-HJKMNP-TV-Z]{26})\Z"
 _X_TYPES = {"money", "date", "quantity", "reference", "file"}
 
@@ -90,7 +92,7 @@ def _expand(spec: Any, pack: str, where: str, own_types: set[str]) -> dict[str, 
         return {
             "type": "object",
             "properties": {
-                "amount": {"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]{1,2})?\Z"},
+                "amount": {"type": "string", "pattern": MONEY_AMOUNT_PATTERN},
                 "currency": {"type": "string", "pattern": r"^[A-Z]{3}\Z"},
             },
             "required": ["amount", "currency"],
