@@ -73,6 +73,7 @@ async def test_restart_requeues_running_job(app, fake_provider, pdf_bytes):
     pid = upload(app, pdf_bytes)
     claimed = app.db.claim_next_job()  # the process died while this job was running
     assert app.db.get_job(claimed.id).status == "running"
+    app.startup_recovery()  # the web app's startup does this before starting the runner
     runner = JobRunner(app, poll_s=0.01)
     runner.start()
     try:

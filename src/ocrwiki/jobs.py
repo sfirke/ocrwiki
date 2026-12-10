@@ -215,14 +215,12 @@ class JobRunner:
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
-        """Recover from a crash (requeueing running jobs), then start polling.
-        Must be called with an event loop running."""
+        """Start polling. Must be called with an event loop running, after
+        ``AppState.startup_recovery`` (the web app runs it before serving)."""
         if self._task is not None:
             return
         if self.app.job_lock.locked():
             raise RuntimeError("a job from a stopped runner is still running")
-        # runs before the web app serves requests, so nothing else is using the queue
-        self.app.startup_recovery()
         self._task = asyncio.get_running_loop().create_task(self._loop(), name="job-runner")
 
     async def stop(self) -> None:

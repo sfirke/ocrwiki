@@ -15,6 +15,7 @@ from ocrwiki.datarepo.git import GitRepo, git_lock
 from ocrwiki.index import Index
 from ocrwiki.proposals import apply as apply_mod
 from ocrwiki.proposals.apply import (
+    ApplyError,
     ChecksFailed,
     DirtyRepo,
     EmptyChangeset,
@@ -477,6 +478,29 @@ def test_recover_interrupted_after_commit(ctx, staged_pdf, monkeypatch):
     assert not staged_pdf.path.exists()
     assert ctx.index.events_for("car")[0].summary == "Oil change"
     assert not ctx.marker.exists()
+
+
+def test_recover_rollback_rebuilds_the_index(ctx, staged_pdf, monkeypatch):
+    crash(monkeypatch)
+    monkeypatch.setattr(GitRepo, "commit_all", boom)
+    with pytest.raises(Boom):
+        approve(ctx, cs(staged_pdf), AUTHOR, "x", tag={"proposal_id": 7})
+    monkeypatch.undo()
+    ctx.index.rebuild(ctx.root, ctx.packs)  # e.g. an index built from the half-written tree
+    assert ctx.index.events_for("car") != []
+
+    assert recover_interrupted_apply(ctx).committed is False
+    assert ctx.index.events_for("car") == []
+
+
+def test_apply_refuses_while_a_marker_exists(ctx, staged_pdf):
+    ctx.marker.parent.mkdir(parents=True, exist_ok=True)
+    ctx.marker.write_text('{"head": null, "staged": [], "tag": null}')
+    before = ctx.repo.head()
+    with pytest.raises(ApplyError, match="interrupted"):
+        approve(ctx, cs(staged_pdf), AUTHOR, "x")
+    assert ctx.repo.head() == before and not ctx.repo.is_dirty()
+    assert ctx.marker.exists()
 
 
 def test_recover_without_marker_leaves_dirty_tree(ctx):

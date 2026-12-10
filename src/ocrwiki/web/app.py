@@ -88,13 +88,15 @@ def create_app(
         repo = bootstrap(settings)
         packs = load_packs(app, settings)
         index = Index(settings.index_db_path)
-        rebuild_index(index, settings.data_dir, packs)
         db = AppDB(settings.app_db_path)
         db.migrate()
         ctx = RepoContext(repo=repo, settings=settings, packs=packs, index=index)
         state = AppState(settings=settings, db=db, ctx=ctx, provider_factory=factory)
         app.state.ocr = state
+        # undo (or finish) an interrupted approval and requeue interrupted jobs first,
+        # so the index is built from the recovered tree; all before serving requests
         state.startup_recovery()
+        rebuild_index(index, settings.data_dir, packs)
         token = ensure_setup_token(db)
         if token:
             log.warning("Setup token: %s  (open /setup)", token)

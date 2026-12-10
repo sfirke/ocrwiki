@@ -290,6 +290,14 @@ def _undo(repo: GitRepo, before: str | None) -> bool:
     return True
 
 
+def _rebuild_index(ctx: RepoContext, after: str) -> None:
+    """Rebuild the index; a failure is logged (the index is a cache)."""
+    try:
+        ctx.index.rebuild(ctx.root, ctx.packs)
+    except Exception:
+        log.exception("index rebuild failed after %s; it is rebuilt at startup", after)
+
+
 def _finish_commit(ctx: RepoContext, staged: Iterable[Path], sha: str) -> None:
     """The local steps after a commit: drop staged uploads, rebuild the index."""
     for src in staged:
@@ -297,10 +305,7 @@ def _finish_commit(ctx: RepoContext, staged: Iterable[Path], sha: str) -> None:
             src.unlink(missing_ok=True)
         except OSError:
             log.warning("could not delete staged file %s", src, exc_info=True)
-    try:
-        ctx.index.rebuild(ctx.root, ctx.packs)
-    except Exception:
-        log.exception("index rebuild failed after commit %s; it is rebuilt at startup", sha)
+    _rebuild_index(ctx, f"commit {sha}")
 
 
 def _push(repo: GitRepo) -> PushResult | None:
@@ -327,6 +332,8 @@ def _apply(
     json.dumps(tag)  # the tag must fit in the marker
     repo = ctx.repo
     with git_lock(ctx.root):
+        if ctx.marker.exists():
+            raise ApplyError("an interrupted approval has not been recovered; restart the app")
         if repo.is_dirty():
             raise DirtyRepo()
         plan, sources = make_plan()
@@ -355,7 +362,8 @@ def recover_interrupted_apply(ctx: RepoContext) -> Recovery | None:
 
     Without a marker nothing is touched (a dirty tree may be a hand edit). With
     one: if HEAD has not moved, the half-written tree is reset; if it has, the
-    commit landed, so its staged uploads are deleted and the index is rebuilt.
+    commit landed, so its staged uploads are deleted. Either way the index is
+    rebuilt from the recovered tree.
     """
     with git_lock(ctx.root):
         if not ctx.marker.exists():
@@ -372,6 +380,7 @@ def recover_interrupted_apply(ctx: RepoContext) -> Recovery | None:
         head = ctx.repo.head()
         if head == recorded:
             ctx.repo.reset_hard_clean()
+            _rebuild_index(ctx, "rolling back an interrupted apply")
             result = Recovery(committed=False, tag=tag)
         else:
             _finish_commit(ctx, staged, head or "")
