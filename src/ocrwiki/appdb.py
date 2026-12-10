@@ -47,6 +47,7 @@ CREATE TABLE proposals (
     chat JSON NOT NULL DEFAULT '[]',
     agent_messages JSON NOT NULL DEFAULT '[]',
     commit_sha TEXT,
+    error TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -126,6 +127,7 @@ class Proposal:
     chat: list
     agent_messages: list
     commit_sha: str | None
+    error: str | None
     created_at: str
     updated_at: str
 
@@ -159,6 +161,7 @@ _PROPOSAL_FIELDS: dict[str, tuple[str, bool]] = {
     "chat": ("chat", True),
     "agent_messages": ("agent_messages", True),
     "commit_sha": ("commit_sha", False),
+    "error": ("error", False),
 }
 
 
