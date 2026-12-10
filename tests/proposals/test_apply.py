@@ -11,18 +11,20 @@ from repoutil import subject_page, write_repo
 from ocrwiki.config import load_settings
 from ocrwiki.core.model import Subject, dump_event, event_path, new_ulid
 from ocrwiki.datarepo.bootstrap import bootstrap
-from ocrwiki.datarepo.git import GitRepo
+from ocrwiki.datarepo.git import GitRepo, git_lock
 from ocrwiki.index import Index
 from ocrwiki.proposals import apply as apply_mod
 from ocrwiki.proposals.apply import (
     ChecksFailed,
     DirtyRepo,
     EmptyChangeset,
+    Recovery,
     RepoContext,
     StagedFileError,
     UnsafePath,
     approve,
     keep_document_only,
+    recover_interrupted_apply,
 )
 from ocrwiki.proposals.changeset import Changeset, Extracted, NoteFile, PageEdit, RawFile
 from ocrwiki.wiki.sections import START
@@ -404,3 +406,128 @@ def test_symlinked_dir_refused(tmp_path):
     (root / "wiki").symlink_to(outside, target_is_directory=True)
     with pytest.raises(UnsafePath):
         apply_mod._check_path(root, "wiki/car.md", apply_mod.TEXT_DIRS)
+
+
+# ------------------------------------------------------- strict undo + crash
+
+
+REAL_COMMIT_ALL = GitRepo.commit_all
+
+
+def commit_then_boom(self, *args, **kwargs):
+    REAL_COMMIT_ALL(self, *args, **kwargs)
+    raise Boom()
+
+
+def test_exception_after_commit_undoes_it(ctx, staged_pdf, monkeypatch):
+    before = ctx.repo.head()
+    monkeypatch.setattr(GitRepo, "commit_all", commit_then_boom)
+    with pytest.raises(Boom):
+        approve(ctx, cs_with_event_and_page(ctx, staged_pdf), AUTHOR, "x")
+    assert ctx.repo.head() == before
+    assert not ctx.repo.is_dirty()
+    assert staged_pdf.path.exists()
+    assert not ctx.marker.exists()
+
+
+def test_marker_removed_after_success(ctx, staged_pdf):
+    approve(ctx, cs(staged_pdf), AUTHOR, "x", tag={"proposal_id": 7})
+    assert not ctx.marker.exists()
+    assert recover_interrupted_apply(ctx) is None
+
+
+def crash(monkeypatch):
+    """Make the in-process rollback a no-op, as if the process died mid-apply."""
+    monkeypatch.setattr(apply_mod, "_undo", lambda repo, before: False)
+
+
+def test_recover_interrupted_before_commit(ctx, staged_pdf, monkeypatch):
+    before = ctx.repo.head()
+    crash(monkeypatch)
+    monkeypatch.setattr(GitRepo, "commit_all", boom)
+    with pytest.raises(Boom):
+        approve(ctx, cs_with_event_and_page(ctx, staged_pdf), AUTHOR, "x",
+                tag={"proposal_id": 7})
+    assert ctx.marker.exists() and ctx.repo.is_dirty()
+    monkeypatch.undo()
+
+    rec = recover_interrupted_apply(ctx)
+    assert rec == Recovery(committed=False, sha=None, tag={"proposal_id": 7})
+    assert not ctx.repo.is_dirty() and ctx.repo.head() == before
+    assert not ctx.marker.exists()
+    assert staged_pdf.path.exists()  # kept for the retry
+    res = approve(ctx, cs(staged_pdf), AUTHOR, "retry")
+    assert commits_since(ctx, before) == 1 and res.sha == ctx.repo.head()
+
+
+def test_recover_interrupted_after_commit(ctx, staged_pdf, monkeypatch):
+    before = ctx.repo.head()
+    crash(monkeypatch)
+    monkeypatch.setattr(GitRepo, "commit_all", commit_then_boom)
+    with pytest.raises(Boom):
+        approve(ctx, cs(staged_pdf), AUTHOR, "x", tag={"proposal_id": 8})
+    committed = ctx.repo.head()
+    assert committed != before and ctx.marker.exists()
+    assert ctx.index.events_for("car") == []  # index not rebuilt yet
+    monkeypatch.undo()
+
+    rec = recover_interrupted_apply(ctx)
+    assert rec == Recovery(committed=True, sha=committed, tag={"proposal_id": 8})
+    assert ctx.repo.head() == committed and not ctx.repo.is_dirty()
+    assert not staged_pdf.path.exists()
+    assert ctx.index.events_for("car")[0].summary == "Oil change"
+    assert not ctx.marker.exists()
+
+
+def test_recover_without_marker_leaves_dirty_tree(ctx):
+    (ctx.root / "wiki/car.md").write_text("hand edited\n")
+    (ctx.root / "wiki/new.md").write_text("new\n")
+    assert recover_interrupted_apply(ctx) is None
+    assert (ctx.root / "wiki/car.md").read_text() == "hand edited\n"
+    assert (ctx.root / "wiki/new.md").exists()
+
+
+def test_tag_must_be_json(ctx, staged_pdf):
+    with pytest.raises(TypeError):
+        approve(ctx, cs(staged_pdf), AUTHOR, "x", tag={"bad": object()})
+    assert not ctx.marker.exists() and not ctx.repo.is_dirty()
+
+
+# ------------------------------------------------------- push outside lock
+
+
+def test_push_runs_outside_git_lock(tmp_path, builtin_packs, bare_remote, monkeypatch):
+    ctx = _ctx(tmp_path, builtin_packs, remote=bare_remote)
+    held = []
+    real_push = GitRepo.push
+
+    def spy(self):
+        held.append(git_lock(ctx.root).locked())
+        return real_push(self)
+
+    monkeypatch.setattr(GitRepo, "push", spy)
+    res = approve(ctx, cs(stage(ctx)), AUTHOR, "x")
+    assert held == [False] and res.push.ok
+
+
+def test_push_error_is_redacted(ctx, staged_pdf, monkeypatch):
+    def raising_remote(self):
+        raise RuntimeError("cannot reach https://user:secret@example.com/repo.git")
+
+    monkeypatch.setattr(GitRepo, "has_remote", raising_remote)
+    res = approve(ctx, cs(staged_pdf), AUTHOR, "x")
+    assert res.push.ok is False and "secret" not in res.push.error
+    assert res.sha == ctx.repo.head()
+
+
+def test_next_approval_retries_failed_push(ctx_with_bad_remote, bare_remote):
+    ctx = ctx_with_bad_remote
+    first = approve(ctx, cs(stage(ctx)), AUTHOR, "first")
+    assert first.push.ok is False and first.sha == ctx.repo.head()
+
+    run_git(ctx.root, "remote", "set-url", "origin", str(bare_remote))
+    second = approve(ctx, cs(stage(ctx, b"%PDF-1.4 second invoice\n", "upload-2.pdf")),
+                     AUTHOR, "second")
+    assert second.push.ok
+    assert run_git(bare_remote, "rev-parse", "main") == second.sha
+    run_git(bare_remote, "merge-base", "--is-ancestor", first.sha, "main")  # raises if not

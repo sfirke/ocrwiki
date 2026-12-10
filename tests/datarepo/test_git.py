@@ -86,3 +86,15 @@ def test_git_lock_same_path_same_lock(tmp_path):
     assert isinstance(a, type(threading.Lock()))
     assert git_lock(tmp_path / "." ) is a
     assert git_lock(tmp_path / "other") is not a
+
+
+def test_reset_hard_clean_to_sha(repo):
+    before = repo.head()
+    (repo.path / "a.txt").write_text("1")
+    repo.commit_all("a", AUTHOR)
+    (repo.path / "stray.txt").write_text("x")
+    repo.reset_hard_clean(before)
+    assert repo.head() == before
+    assert not (repo.path / "a.txt").exists() and not repo.is_dirty()
+    with pytest.raises(ValueError):
+        repo.reset_hard_clean("--hard")

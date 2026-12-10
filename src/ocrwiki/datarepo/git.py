@@ -23,6 +23,7 @@ _locks_guard = threading.Lock()
 PUSH_TIMEOUT = 120
 _TRAILER_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
 _URL_CREDS_RE = re.compile(r"(\w+://)[^/@\s]+@")
+_SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 
 
 def redact(text: str) -> str:
@@ -115,8 +116,12 @@ class GitRepo:
     def is_dirty(self) -> bool:
         return bool(self._run("status", "--porcelain").stdout.strip())
 
-    def reset_hard_clean(self) -> None:
-        self._run("reset", "--hard", "HEAD")
+    def reset_hard_clean(self, sha: str | None = None) -> None:
+        """Reset the branch and tree to ``sha`` (default HEAD) and remove untracked
+        files, keeping ``.ocrwiki/``."""
+        if sha is not None and not _SHA_RE.match(sha):
+            raise ValueError(f"not a commit sha: {sha!r}")
+        self._run("reset", "--hard", sha or "HEAD")
         self._run("clean", "-fd", "-e", ".ocrwiki")
 
     def has_remote(self) -> bool:

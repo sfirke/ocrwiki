@@ -1,32 +1,47 @@
 """Apply a reviewed changeset to the data repo as exactly one commit on main.
 
-Everything runs under ``git_lock``. Nothing is written until the working tree
-is known to be clean and the changeset has passed its checks. Any failure
-between the first write and the end of the commit resets the tree
-(``reset_hard_clean``) and re-raises; staged uploads are kept, so a retry
-works. After the commit, the staged uploads are deleted, the index is rebuilt
-and the commit is pushed if there is a remote. Neither of those last two can
-undo the commit: a rebuild failure is logged (the index is a cache), and the
-push outcome is returned.
+Writing and committing run under ``git_lock``. Nothing is written until the
+working tree is known to be clean and the changeset has passed its checks. Any
+failure between the first write and the end of the commit resets the branch
+and tree to the commit they started from and re-raises, so an exception always
+means "no commit"; staged uploads are kept, so a retry works. After the commit,
+the staged uploads are deleted and the index is rebuilt (a rebuild failure is
+logged: the index is a cache). The lock is then released and the commit is
+pushed, if there is a remote, under a separate per-repo push lock; the push
+outcome is returned and never undoes the commit.
+
+A crash cannot run the rollback, so a marker file (``.ocrwiki/apply-in-progress``)
+is written before the first write and removed once the commit's local steps are
+done. ``recover_interrupted_apply`` finishes or undoes an interrupted apply at
+startup.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import posixpath
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from ocrwiki.config import Settings
 from ocrwiki.core.model import event_path
 from ocrwiki.core.registry import Registry
-from ocrwiki.datarepo.git import GitRepo, NothingToCommit, PushResult, git_lock, parse_author
+from ocrwiki.datarepo.git import (
+    GitRepo,
+    NothingToCommit,
+    PushResult,
+    git_lock,
+    parse_author,
+    redact,
+)
 from ocrwiki.index import Index
 from ocrwiki.packs.loader import PackSet
 from ocrwiki.proposals.changeset import Changeset, extracted_files
@@ -37,6 +52,17 @@ log = logging.getLogger(__name__)
 # Top-level dirs a changeset may write text files to, and raw files (+ notes) to.
 TEXT_DIRS = ("ledger/events/", "wiki/", "extracted/", "subjects/")
 RAW_DIRS = ("raw/",)
+MARKER_NAME = "apply-in-progress"
+
+_push_locks: dict[Path, threading.Lock] = {}
+_push_locks_guard = threading.Lock()
+
+
+def _push_lock(path: Path) -> threading.Lock:
+    """The lock that serialises pushes of one repo (separate from ``git_lock``)."""
+    key = Path(path).resolve()
+    with _push_locks_guard:
+        return _push_locks.setdefault(key, threading.Lock())
 
 
 class ApplyError(Exception):
@@ -75,6 +101,13 @@ class ApplyResult:
     push: PushResult | None
 
 
+@dataclass(frozen=True)
+class Recovery:
+    committed: bool
+    sha: str | None = None
+    tag: dict[str, Any] | None = None
+
+
 @dataclass
 class RepoContext:
     repo: GitRepo
@@ -88,6 +121,10 @@ class RepoContext:
 
     def registry(self) -> Registry:
         return Registry.load(self.root / SUBJECTS_PATH)
+
+    @property
+    def marker(self) -> Path:
+        return self.settings.state_dir / MARKER_NAME
 
 
 @dataclass
@@ -229,14 +266,65 @@ def _first_line(message: str) -> str:
     return line
 
 
+def _write_marker(ctx: RepoContext, head: str | None, staged: list[Path],
+                  tag: dict[str, Any] | None) -> None:
+    data = json.dumps({"head": head, "staged": [p.name for p in staged], "tag": tag})
+    ctx.marker.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=ctx.marker.parent, prefix=".tmp-marker-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(data)
+        os.replace(tmp, ctx.marker)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _undo(repo: GitRepo, before: str | None) -> bool:
+    """Reset branch and tree to ``before``; False (logged) if that fails."""
+    try:
+        repo.reset_hard_clean(before)
+    except Exception:
+        log.exception("could not reset the data repo after a failed approval")
+        return False
+    return True
+
+
+def _finish_commit(ctx: RepoContext, staged: Iterable[Path], sha: str) -> None:
+    """The local steps after a commit: drop staged uploads, rebuild the index."""
+    for src in staged:
+        try:
+            src.unlink(missing_ok=True)
+        except OSError:
+            log.warning("could not delete staged file %s", src, exc_info=True)
+    try:
+        ctx.index.rebuild(ctx.root, ctx.packs)
+    except Exception:
+        log.exception("index rebuild failed after commit %s; it is rebuilt at startup", sha)
+
+
+def _push(repo: GitRepo) -> PushResult | None:
+    """Push current local main if there is a remote; never raises."""
+    with _push_lock(repo.path):
+        try:
+            if not repo.has_remote():
+                return None
+            return repo.push()
+        except Exception as e:
+            log.warning("push failed: %s", redact(str(e)))
+            return PushResult(False, redact(str(e))[-500:] or "push failed")
+
+
 def _apply(
     ctx: RepoContext,
     author: str,
     message: str,
+    tag: dict[str, Any] | None,
     make_plan: Callable[[], tuple[_Plan, set[str]]],
 ) -> ApplyResult:
     first = _first_line(message)
     parse_author(author)  # fail before anything is written
+    json.dumps(tag)  # the tag must fit in the marker
     repo = ctx.repo
     with git_lock(ctx.root):
         if repo.is_dirty():
@@ -244,48 +332,72 @@ def _apply(
         plan, sources = make_plan()
         if plan.empty():
             raise EmptyChangeset()
+        before = repo.head()
+        _write_marker(ctx, before, plan.staged, tag)
         try:
             _write_plan(ctx.root, plan)
             sha = repo.commit_all(_message(first, sources), author)
         except BaseException as exc:
-            try:
-                repo.reset_hard_clean()
-            except Exception:
-                log.exception("could not reset the data repo after a failed approval")
+            # Strict undo, even if the commit landed: an exception means no commit.
+            # If the reset fails the marker stays, so startup recovery retries it.
+            if _undo(repo, before):
+                ctx.marker.unlink(missing_ok=True)
             if isinstance(exc, NothingToCommit):
                 raise EmptyChangeset() from exc
             raise
+        _finish_commit(ctx, plan.staged, sha)
+        ctx.marker.unlink(missing_ok=True)
+    return ApplyResult(sha=sha, push=_push(repo))
 
-        for src in plan.staged:
-            try:
-                src.unlink(missing_ok=True)
-            except OSError:
-                log.warning("could not delete staged file %s", src, exc_info=True)
+
+def recover_interrupted_apply(ctx: RepoContext) -> Recovery | None:
+    """Finish or undo an apply that a crash interrupted; call at startup.
+
+    Without a marker nothing is touched (a dirty tree may be a hand edit). With
+    one: if HEAD has not moved, the half-written tree is reset; if it has, the
+    commit landed, so its staged uploads are deleted and the index is rebuilt.
+    """
+    with git_lock(ctx.root):
+        if not ctx.marker.exists():
+            return None
         try:
-            ctx.index.rebuild(ctx.root, ctx.packs)
-        except Exception:
-            log.exception("index rebuild failed after commit %s; it is rebuilt at startup", sha)
-        push: PushResult | None = None
-        try:
-            if repo.has_remote():
-                push = repo.push()
-        except Exception as e:
-            log.exception("push failed after commit %s", sha)
-            push = PushResult(False, str(e)[-500:] or "push failed")
-        return ApplyResult(sha=sha, push=push)
+            data = json.loads(ctx.marker.read_text(encoding="utf-8"))
+            recorded = data.get("head")
+            staged = [ctx.settings.staging_dir / Path(n).name for n in data.get("staged") or []]
+            tag = data.get("tag")
+        except (OSError, ValueError, AttributeError, TypeError):
+            log.exception("unreadable apply marker %s; leaving the repo as it is", ctx.marker)
+            ctx.marker.unlink(missing_ok=True)
+            return None
+        head = ctx.repo.head()
+        if head == recorded:
+            ctx.repo.reset_hard_clean()
+            result = Recovery(committed=False, tag=tag)
+        else:
+            _finish_commit(ctx, staged, head or "")
+            result = Recovery(committed=True, sha=head, tag=tag)
+        ctx.marker.unlink(missing_ok=True)
+        log.info("recovered an interrupted apply: %s", result)
+        return result
 
 
-def approve(ctx: RepoContext, cs: Changeset, author: str, message: str) -> ApplyResult:
+def approve(
+    ctx: RepoContext, cs: Changeset, author: str, message: str,
+    *, tag: dict[str, Any] | None = None,
+) -> ApplyResult:
     """Commit the whole changeset: documents, extraction, subjects, events and pages.
 
     Raises ``ChecksFailed`` (including undecided new subjects), ``DirtyRepo``,
     ``EmptyChangeset``, ``StagedFileError`` or ``UnsafePath`` before writing anything.
+    ``tag`` (JSON-serialisable) is stored in the crash marker and handed back by
+    ``recover_interrupted_apply``.
     """
-    return _apply(ctx, author, message, lambda: _approve_plan(ctx, cs))
+    return _apply(ctx, author, message, tag, lambda: _approve_plan(ctx, cs))
 
 
 def keep_document_only(
-    ctx: RepoContext, cs: Changeset, author: str, message: str
+    ctx: RepoContext, cs: Changeset, author: str, message: str,
+    *, tag: dict[str, Any] | None = None,
 ) -> ApplyResult:
     """Commit only the changeset's raw files, notes and extracted text."""
-    return _apply(ctx, author, message, lambda: _document_plan(ctx, cs))
+    return _apply(ctx, author, message, tag, lambda: _document_plan(ctx, cs))
