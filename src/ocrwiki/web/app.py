@@ -34,7 +34,7 @@ from ocrwiki.web.deps import (
     redirect,
     render,
 )
-from ocrwiki.web.routes import auth
+from ocrwiki.web.routes import auth, files, ledger, subjects
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +69,8 @@ class SecurityHeaders:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
-                    headers[name] = value
+                    # a route may set a stricter value of its own (served files do)
+                    headers.setdefault(name, value)
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -133,6 +134,9 @@ def create_app(
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(auth.router)
+    app.include_router(subjects.router)
+    app.include_router(ledger.router)
+    app.include_router(files.router)
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:

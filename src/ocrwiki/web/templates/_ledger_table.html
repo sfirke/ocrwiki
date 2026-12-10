@@ -1,0 +1,29 @@
+<div id="ledger-table">
+<table>
+  <thead>
+    <tr>
+      {% for col, label, url in headers %}
+      <th scope="col"><a href="{{ url }}" hx-get="{{ url }}" hx-target="#ledger-table" hx-swap="outerHTML" hx-push-url="true">{{ label }}{% if q.sort == col %} {{ "▼" if q.desc else "▲" }}{% endif %}</a></th>
+      {% endfor %}
+      <th scope="col">Summary</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.date }}</td>
+      <td><a href="/subjects/{{ r.subject }}">{{ r.subject_name }}</a></td>
+      <td>{{ r.kind_label }}</td>
+      <td>{{ r.category or "" }}</td>
+      <td>{% if r.amount_cents is not none %}{{ money(r.amount_cents, r.currency) }}{% endif %}</td>
+      <td>{{ r.summary }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6">No events match.</td></tr>
+    {% endfor %}
+  </tbody>
+  {% if totals %}
+  <tfoot><tr><td colspan="6">Total: {{ totals | join(" · ") }}</td></tr></tfoot>
+  {% endif %}
+</table>
+</div>

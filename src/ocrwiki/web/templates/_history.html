@@ -1,0 +1,9 @@
+<footer>
+  <h2>History in git</h2>
+  {% if history %}
+  <pre>{% for line in history %}{{ line }}
+{% endfor %}</pre>
+  {% else %}
+  <p>No commits touch {{ page_path }} yet.</p>
+  {% endif %}
+</footer>

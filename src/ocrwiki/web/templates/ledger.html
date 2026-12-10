@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Ledger · ocrwiki{% endblock %}
+{% block content %}
+<h1>Ledger</h1>
+<form method="get" action="/ledger">
+  <label>Subject
+    <select name="subject">
+      <option value="">All</option>
+      {% for s in subjects %}<option value="{{ s.id }}"{% if s.id == q.subject %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Kind <input name="kind" value="{{ q.kind }}"></label>
+  <label>Category <input name="category" value="{{ q.category }}"></label>
+  <label>From <input type="date" name="from" value="{{ q.date_from }}"></label>
+  <label>To <input type="date" name="to" value="{{ q.date_to }}"></label>
+  <input type="hidden" name="sort" value="{{ q.sort }}">
+  <input type="hidden" name="desc" value="{{ '1' if q.desc else '0' }}">
+  <button type="submit">Filter</button>
+</form>
+<p><a href="{{ csv_url }}">Download CSV</a></p>
+{% include "_ledger_table.html" %}
+{% endblock %}

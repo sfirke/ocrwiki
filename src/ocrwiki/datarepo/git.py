@@ -91,6 +91,15 @@ class GitRepo:
         """Run an arbitrary git command and return stripped stdout."""
         return self._run(*args).stdout.strip()
 
+    def log_for(self, path: str, n: int = 10) -> list[str]:
+        """The last ``n`` commits touching ``path`` as ``<sha> <date> <author> <subject>``
+        lines (empty when the path has no history)."""
+        proc = self._run(
+            "log", f"-n{int(n)}", "--format=%h %ad %an %s", "--date=short", "--", path,
+            check=False,
+        )
+        return proc.stdout.splitlines() if proc.returncode == 0 else []
+
     def commit_all(self, message: str, author: str, trailers: dict[str, str] | None = None) -> str:
         name, email = parse_author(author)
         for key, value in (trailers or {}).items():

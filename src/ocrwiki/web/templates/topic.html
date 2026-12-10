@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · ocrwiki{% endblock %}
+{% block content %}
+<article class="wiki-page">{{ body }}</article>
+{% include "_history.html" %}
+{% endblock %}

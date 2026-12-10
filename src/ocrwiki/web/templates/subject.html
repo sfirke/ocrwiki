@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ subject.name }} · ocrwiki{% endblock %}
+{% block content %}
+{% set notice = flash_message(request) %}
+{% if notice %}<p class="banner" role="status">{{ notice }}</p>{% endif %}
+<nav aria-label="breadcrumb">
+  <ul>
+    <li><a href="/subjects">Subjects</a></li>
+    {% for a in ancestors %}<li><a href="/subjects/{{ a.id }}">{{ a.name }}</a></li>{% endfor %}
+  </ul>
+</nav>
+<h1>{{ subject.name }}</h1>
+<p><small>{{ subject.type }}{% if subject.aliases %} · also: {{ subject.aliases | join(", ") }}{% endif %}</small></p>
+{% if fields %}
+<table>
+  <tbody>
+    {% for k, v in fields %}<tr><th scope="row">{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if body is not none %}
+<article class="wiki-page">{{ body }}</article>
+{% else %}
+<p>This subject has no page yet.</p>
+{% endif %}
+<h2>Events</h2>
+{% if events %}
+<table>
+  <thead><tr><th>Date</th><th>Kind</th><th>Summary</th><th>Sources</th></tr></thead>
+  <tbody>
+    {% for e, sources in events %}
+    <tr>
+      <td>{{ e.date.isoformat() }}</td>
+      <td>{{ e.kind }}</td>
+      <td>{{ e.summary }}</td>
+      <td>{% for ref, url in sources %}{% if url %}<a href="{{ url }}">{{ ref[:14] }}</a>{% else %}{{ ref }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No events recorded.</p>
+{% endif %}
+{% include "_history.html" %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Subjects · ocrwiki{% endblock %}
+{% block content %}
+<h1>Subjects</h1>
+<form method="get" action="/subjects" role="search">
+  <input type="search" name="q" value="{{ q }}" placeholder="Filter subjects" aria-label="Filter subjects"
+         hx-get="/subjects" hx-trigger="keyup changed delay:300ms" hx-target="#subject-tree"
+         hx-swap="outerHTML">
+  <noscript><button type="submit">Filter</button></noscript>
+</form>
+{% include "_subject_tree.html" %}
+{% endblock %}
