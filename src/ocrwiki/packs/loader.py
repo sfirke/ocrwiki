@@ -391,6 +391,63 @@ class PackSet:
     def render_template(self, type_qname: str, subject: Subject) -> str:
         return self.template_for(type_qname).replace("{{name}}", subject.name)
 
+    # extraction
+
+    def extraction_schema(self) -> dict[str, Any]:
+        """Strict-compatible JSON Schema for the field-extraction call.
+
+        Every object has ``additionalProperties: false`` and lists all of its
+        properties in ``required``; optional values are ``anyOf [X, null]``.
+        Pack-specific fields travel as a JSON string (``fields_json``) and are
+        validated later.
+        """
+
+        def obj(props: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "type": "object",
+                "properties": props,
+                "required": list(props),
+                "additionalProperties": False,
+            }
+
+        def opt(s: dict[str, Any]) -> dict[str, Any]:
+            return {"anyOf": [s, {"type": "null"}]}
+
+        date = {"type": "string", "description": "ISO date YYYY-MM-DD"}
+        money = obj({
+            "amount": {"type": "string", "description": "decimal number, e.g. 12.50"},
+            "currency": {"type": "string", "description": "ISO 4217 code, e.g. USD"},
+        })
+        cats = sorted(self.categories())
+        category: dict[str, Any] = (
+            opt({"type": "string", "enum": cats}) if cats else {"type": "null"}
+        )
+        kinds = [*sorted(self.event_kinds()), NOTE_KIND]
+        doc_kinds = ["invoice", "receipt", "bill", "quote", "statement", "note", "other"]
+        return obj({
+            "document": obj({
+                "kind": {"type": "string", "enum": doc_kinds},
+                "date": opt(date),
+                "vendor": opt({"type": "string"}),
+                "total": opt(money),
+                "summary": {"type": "string"},
+            }),
+            "items": {
+                "type": "array",
+                "items": obj({
+                    "event_kind": {"type": "string", "enum": kinds},
+                    "subject_hint": {"type": "string"},
+                    "date": opt(date),
+                    "summary": {"type": "string"},
+                    "category": category,
+                    "fields_json": {
+                        "type": "string",
+                        "description": "JSON object text holding the event kind's fields",
+                    },
+                }),
+            },
+        })
+
     # agent prompt
 
     def prompt_text(self) -> str:
