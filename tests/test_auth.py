@@ -17,6 +17,7 @@ from ocrwiki.auth import (
     reset_password,
     session_user,
     verify_password,
+    verify_unknown_user,
 )
 
 
@@ -192,3 +193,41 @@ def test_cli_reset_password_failures(tmp_path, monkeypatch, capsys):
     _cli_env(tmp_path, monkeypatch, ["brand new password", "brand new password"])
     assert cli.main(["reset-password", "ghost"]) == 1
     assert "Unknown user" in capsys.readouterr().err
+
+
+def test_limiter_sweeps_expired_keys():
+    now = [0.0]
+    lim = LoginLimiter(clock=lambda: now[0])
+    for i in range(150):
+        lim.record_failure(f"u{i}", "ip")
+    assert len(lim._failures) == 150
+    now[0] = 1000
+    for _ in range(100):
+        lim.record_failure("same", "ip")
+    assert len(lim._failures) == 1
+
+
+def test_limiter_hard_cap():
+    lim = LoginLimiter(clock=lambda: 1.0)
+    lim.MAX_KEYS = 50
+    for i in range(500):
+        lim.record_failure(f"u{i}", "ip")
+    assert len(lim._failures) <= 51
+
+
+def test_limiter_case_insensitive_username():
+    lim = LoginLimiter()
+    for _ in range(5):
+        lim.record_failure("Sam", "ip")
+    assert not lim.check("sam", "ip")
+
+
+def test_verify_unknown_user_is_false():
+    assert verify_unknown_user("whatever") is False
+
+
+def test_cli_reset_password_no_database(tmp_path, monkeypatch, capsys):
+    _cli_env(tmp_path, monkeypatch, ["brand new password", "brand new password"])
+    assert cli.main(["reset-password", "sam"]) == 1
+    assert "no app database" in capsys.readouterr().err
+    assert not (tmp_path / ".ocrwiki" / "app.db").exists()

@@ -127,7 +127,19 @@ def reset_password(db: AppDB, username: str, new_password: str) -> None:
 
 
 # -- rate limiting --------------------------------------------------------
+_DUMMY_HASH = _hasher.hash("ocrwiki-dummy-password")
+
+
+def verify_unknown_user(password: str) -> bool:
+    """Spend the same time as a real check for an unknown username; always False."""
+    verify_password(_DUMMY_HASH, password)
+    return False
+
+
 class LoginLimiter:
+    SWEEP_EVERY = 100
+    MAX_KEYS = 10_000
+
     def __init__(
         self,
         max_failures: int = 5,
@@ -139,6 +151,11 @@ class LoginLimiter:
         self._clock = clock
         self._failures: dict[tuple[str, str], list[float]] = {}
         self._lock = threading.Lock()
+        self._calls = 0
+
+    @staticmethod
+    def _key(username: str, ip: str) -> tuple[str, str]:
+        return (username.strip().lower(), ip)
 
     def _recent(self, key: tuple[str, str]) -> list[float]:
         cutoff = self._clock() - self.window_s
@@ -149,17 +166,29 @@ class LoginLimiter:
             self._failures.pop(key, None)
         return recent
 
+    def _sweep(self) -> None:
+        for key in list(self._failures):
+            self._recent(key)
+        excess = len(self._failures) - self.MAX_KEYS
+        if excess > 0:
+            oldest = sorted(self._failures, key=lambda k: self._failures[k][-1])[:excess]
+            for key in oldest:
+                del self._failures[key]
+
     def check(self, username: str, ip: str) -> bool:
         with self._lock:
-            return len(self._recent((username, ip))) < self.max_failures
+            return len(self._recent(self._key(username, ip))) < self.max_failures
 
     def record_failure(self, username: str, ip: str) -> None:
         with self._lock:
-            key = (username, ip)
+            self._calls += 1
+            if self._calls % self.SWEEP_EVERY == 0 or len(self._failures) > self.MAX_KEYS:
+                self._sweep()
+            key = self._key(username, ip)
             recent = self._recent(key)
             recent.append(self._clock())
             self._failures[key] = recent
 
     def reset(self, username: str, ip: str) -> None:
         with self._lock:
-            self._failures.pop((username, ip), None)
+            self._failures.pop(self._key(username, ip), None)

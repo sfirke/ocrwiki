@@ -197,7 +197,11 @@ class AppDB:
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
-            self._conn.execute("COMMIT")
+            try:
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
 
     def migrate(self) -> None:
         with self.transaction():
@@ -390,6 +394,8 @@ class AppDB:
         for name, value in fields.items():
             column, is_json = _PROPOSAL_FIELDS[name]
             sets.append(f"{column}=?")
+            if name in ("chat", "agent_messages") and value is None:
+                value = []
             params.append(json.dumps(value) if is_json and value is not None else value)
         sets.append("updated_at=?")
         params += [utcnow(), proposal_id]

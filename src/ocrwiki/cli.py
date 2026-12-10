@@ -40,10 +40,16 @@ def _reset_password(username: str) -> int:
     if getpass.getpass("Confirm password: ") != password:
         print("Passwords do not match.", file=sys.stderr)
         return 1
+    try:
+        validate_password(password)
+    except AuthError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if not settings.app_db_path.exists():
+        print(f"no app database at {settings.app_db_path}", file=sys.stderr)
+        return 1
     db = AppDB(settings.app_db_path)
     try:
-        db.migrate()
-        validate_password(password)
         reset_password(db, username, password)
     except AuthError as exc:
         print(str(exc), file=sys.stderr)

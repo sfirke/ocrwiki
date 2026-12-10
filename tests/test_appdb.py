@@ -104,3 +104,9 @@ def test_meta(db):
     db.meta_set("k", "v")
     db.meta_set("k", "w")
     assert db.meta_get("k") == "w"
+
+
+def test_update_proposal_none_chat_becomes_empty_list(db):
+    p = db.create_proposal("T")
+    u = db.update_proposal(p.id, chat=None, agent_messages=None)
+    assert u.chat == [] and u.agent_messages == []
