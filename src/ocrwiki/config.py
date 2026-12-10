@@ -21,6 +21,8 @@ class Settings:
     data_dir: Path
     data_remote: str | None
     insecure_cookies: bool
+    # proxies whose X-Forwarded-For uvicorn trusts (comma-separated IPs/CIDRs, or *)
+    forwarded_allow_ips: str = "127.0.0.1"
 
     @property
     def state_dir(self) -> Path:
@@ -51,4 +53,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         data_dir=Path(env.get("DATA_DIR") or "/data"),
         data_remote=env.get("DATA_REMOTE") or None,
         insecure_cookies=env.get("OCRWIKI_INSECURE_COOKIES") == "1",
+        forwarded_allow_ips=env.get("FORWARDED_ALLOW_IPS") or "127.0.0.1",
     )

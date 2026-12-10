@@ -51,3 +51,9 @@ def test_overrides():
 def test_insecure_cookies_only_for_exactly_one(value):
     s = load_settings({"SECRET_KEY": "x", "OCRWIKI_INSECURE_COOKIES": value})
     assert s.insecure_cookies is False
+
+
+def test_forwarded_allow_ips_defaults_to_localhost():
+    assert load_settings({"SECRET_KEY": "k"}).forwarded_allow_ips == "127.0.0.1"
+    env = {"SECRET_KEY": "k", "FORWARDED_ALLOW_IPS": "10.0.0.2,10.0.0.3"}
+    assert load_settings(env).forwarded_allow_ips == "10.0.0.2,10.0.0.3"

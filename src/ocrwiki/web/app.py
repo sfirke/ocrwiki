@@ -25,6 +25,7 @@ from ocrwiki.jobs import JobRunner
 from ocrwiki.proposals.apply import RepoContext
 from ocrwiki.state import AppState
 from ocrwiki.web.deps import (
+    CsrfFailed,
     CurrentUser,
     LoginRequired,
     csrf_protect,
@@ -39,6 +40,8 @@ log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 SHUTDOWN_JOB_WAIT_S = 10
+USER_MAX_FAILURES = 25
+CSRF_MESSAGE = "CSRF token missing or invalid."
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -110,13 +113,23 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    # per (username, client ip), plus a per-username cap a rotating client ip can't dodge
     app.state.login_limiter = LoginLimiter()
+    app.state.user_login_limiter = LoginLimiter(max_failures=USER_MAX_FAILURES)
     app.state.pack_errors = []
     app.add_middleware(SecurityHeaders)
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired) -> Response:
         return redirect(request, exc.location)
+
+    @app.exception_handler(CsrfFailed)
+    async def _csrf_failed(request: Request, exc: CsrfFailed) -> Response:
+        if request.headers.get("HX-Request"):
+            return PlainTextResponse(CSRF_MESSAGE, status_code=403)
+        message = f"{CSRF_MESSAGE} Reload the page and try again."
+        context = {"title": "Forbidden", "message": message}
+        return render(request, "error.html", context, status_code=403)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(auth.router)

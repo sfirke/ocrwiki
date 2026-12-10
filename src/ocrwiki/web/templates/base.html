@@ -32,6 +32,9 @@
     {% for banner in banners %}
     <p class="banner" role="alert">{{ banner }}</p>
     {% endfor %}
+    {% for message in flashes() %}
+    <p class="banner" role="alert">{{ message }}</p>
+    {% endfor %}
   </header>
   <main>
     {% block content %}{% endblock %}

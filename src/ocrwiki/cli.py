@@ -46,7 +46,7 @@ def _serve() -> int:
         port=8000,
         workers=1,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
     return 0
 

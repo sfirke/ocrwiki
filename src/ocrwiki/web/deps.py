@@ -9,18 +9,20 @@ import json
 import logging
 import secrets
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
 import jinja2
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from ocrwiki.appdb import AppDB, User
 from ocrwiki.auth import SESSION_DAYS, session_user
 from ocrwiki.config import Settings
+from ocrwiki.datarepo.git import redact
 from ocrwiki.index import Index
 from ocrwiki.packs.loader import PackSet
 from ocrwiki.state import AppState
@@ -31,11 +33,13 @@ SESSION_COOKIE = "ocrwiki_session"
 SESSION_MAX_AGE = SESSION_DAYS * 24 * 3600
 PRELOGIN_COOKIE = "ocrwiki_prelogin"
 PRELOGIN_MAX_AGE = 3600
-PRELOGIN_PATHS = frozenset({"/setup", "/login"})
+PRELOGIN_REUSE_S = 1800  # hand out a fresh token once the current one is half used up
+PRELOGIN_CLOCK_SKEW_S = 60
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CSRF_FIELD = "csrf_token"
 CSRF_HEADER = "X-CSRF-Token"
 LAST_PUSH_KEY = "last_push"
+FLASH_KEY = "flash"
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(env=jinja2.Environment(
@@ -108,35 +112,65 @@ def clear_session_cookie(response: Response, settings: Settings) -> None:
 
 
 # -- CSRF -------------------------------------------------------------------------------
+class CsrfFailed(Exception):
+    """A state-changing request without a valid CSRF token (the app answers 403)."""
+
+
 def _same(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-def _prelogin_sig(secret_key: str, nonce: str) -> str:
-    msg = b"ocrwiki-prelogin:" + nonce.encode()
+def _now() -> float:
+    return time.time()
+
+
+def prelogin_cookie_name(settings: Settings) -> str:
+    """``__Host-`` prefixed when the cookie is Secure (it is always Path=/, no Domain)."""
+    return PRELOGIN_COOKIE if settings.insecure_cookies else "__Host-" + PRELOGIN_COOKIE
+
+
+def _prelogin_sig(secret_key: str, nonce: str, issued: str) -> str:
+    msg = f"ocrwiki-prelogin:{nonce}|{issued}".encode()
     return hmac.new(secret_key.encode(), msg, hashlib.sha256).hexdigest()
 
 
-def _prelogin_valid(secret_key: str, token: str) -> bool:
-    nonce, _, sig = token.partition(".")
-    return bool(nonce and sig) and _same(sig, _prelogin_sig(secret_key, nonce))
+def _prelogin_age(secret_key: str, token: str) -> float | None:
+    """Seconds since a validly signed token was issued; None if forged or expired."""
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts) or not parts[1].isdigit():
+        return None
+    nonce, issued, sig = parts
+    if not _same(sig, _prelogin_sig(secret_key, nonce, issued)):
+        return None
+    age = _now() - int(issued)
+    if age < -PRELOGIN_CLOCK_SKEW_S or age > PRELOGIN_MAX_AGE:
+        return None
+    return age
 
 
 def prelogin_token(request: Request) -> tuple[str, bool]:
     """The double-submit token for the /setup and /login forms: the visitor's current
-    one if it is valid, else a new one. Returns (token, is_new)."""
-    secret = get_state(request).settings.secret_key
-    current = request.cookies.get(PRELOGIN_COOKIE, "")
-    if current and _prelogin_valid(secret, current):
+    one while it is fresh, else a new one. Returns (token, is_new)."""
+    settings = get_state(request).settings
+    current = request.cookies.get(prelogin_cookie_name(settings), "")
+    age = _prelogin_age(settings.secret_key, current) if current else None
+    if age is not None and age < PRELOGIN_REUSE_S:
         return current, False
-    nonce = secrets.token_urlsafe(24)
-    return f"{nonce}.{_prelogin_sig(secret, nonce)}", True
+    nonce, issued = secrets.token_urlsafe(24), str(int(_now()))
+    return f"{nonce}.{issued}.{_prelogin_sig(settings.secret_key, nonce, issued)}", True
 
 
 def set_prelogin_cookie(response: Response, settings: Settings, token: str) -> None:
     response.set_cookie(
-        PRELOGIN_COOKIE, token, max_age=PRELOGIN_MAX_AGE, path="/",
+        prelogin_cookie_name(settings), token, max_age=PRELOGIN_MAX_AGE, path="/",
         secure=not settings.insecure_cookies, httponly=True, samesite="lax",
+    )
+
+
+def clear_prelogin_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        prelogin_cookie_name(settings), path="/", secure=not settings.insecure_cookies,
+        httponly=True, samesite="lax",
     )
 
 
@@ -152,29 +186,41 @@ async def _sent_token(request: Request) -> str:
     return ""
 
 
-async def csrf_protect(request: Request) -> None:
-    """Every state-changing request needs a CSRF token (403 otherwise).
-
-    The /setup and /login forms use a signed double-submit token (cookie + field);
-    any other request from a signed-in session needs the session's token in the
-    ``csrf_token`` field or the ``X-CSRF-Token`` header. A request without a
-    session is left to ``current_user``, which redirects it to sign in.
-    """
+async def prelogin_csrf(request: Request) -> None:
+    """Route dependency for the forms used before sign-in (/setup, /login): a signed,
+    at most 1 h old double-submit token (cookie + ``csrf_token`` field)."""
     if request.method in SAFE_METHODS:
         return
-    if request.url.path in PRELOGIN_PATHS:
-        cookie = request.cookies.get(PRELOGIN_COOKIE, "")
-        sent = await _sent_token(request)
-        secret = get_state(request).settings.secret_key
-        if not (cookie and sent and _same(sent, cookie) and _prelogin_valid(secret, cookie)):
-            raise HTTPException(403, "CSRF token missing or invalid")
-        return
-    got = _session(request)
-    if got is None:
-        return
+    settings = get_state(request).settings
+    cookie = request.cookies.get(prelogin_cookie_name(settings), "")
     sent = await _sent_token(request)
-    if not (sent and _same(sent, got[1])):
-        raise HTTPException(403, "CSRF token missing or invalid")
+    if not (cookie and sent and _same(sent, cookie)
+            and _prelogin_age(settings.secret_key, cookie) is not None):
+        raise CsrfFailed()
+
+
+def _uses_prelogin_csrf(request: Request) -> bool:
+    route = request.scope.get("route")
+    return any(getattr(d, "dependency", None) is prelogin_csrf
+               for d in getattr(route, "dependencies", ()))
+
+
+async def csrf_protect(request: Request) -> None:
+    """App-wide dependency: every state-changing request needs a signed-in session
+    and its CSRF token in the ``csrf_token`` field or the ``X-CSRF-Token`` header.
+
+    Without a session the request is redirected to sign in (it fails closed). Routes
+    that declare ``Depends(prelogin_csrf)`` are checked by that dependency instead.
+    """
+    if request.method in SAFE_METHODS or _uses_prelogin_csrf(request):
+        return
+    _, csrf = _session(request) or (None, None)
+    if csrf is None:
+        current_user(request)  # raises LoginRequired
+        raise CsrfFailed()  # unreachable: no session means no user
+    sent = await _sent_token(request)
+    if not (sent and _same(sent, csrf)):
+        raise CsrfFailed()
 
 
 # -- last push --------------------------------------------------------------------------
@@ -182,6 +228,7 @@ def record_push(db: AppDB, ok: bool, error: str | None) -> None:
     """Store the outcome of the last push in meta ``last_push`` as JSON
     ``{"ok": bool, "error": str | null, "at": iso}``."""
     at = datetime.now(UTC).isoformat(timespec="seconds")
+    error = redact(error) if error else error  # strip credentials from remote URLs
     db.meta_set(LAST_PUSH_KEY, json.dumps({"ok": ok, "error": error, "at": at}))
 
 
@@ -191,6 +238,31 @@ def last_push(db: AppDB) -> dict[str, Any] | None:
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+# -- flash messages -----------------------------------------------------------------
+def flash(db: AppDB, message: str) -> None:
+    """Queue a one-time message for the next full page (shown in the banner area)."""
+    with db.transaction():
+        queued = _flash_list(db)
+        queued.append(message)
+        db.meta_set(FLASH_KEY, json.dumps(queued))
+
+
+def take_flashes(db: AppDB) -> list[str]:
+    with db.transaction():
+        queued = _flash_list(db)
+        if queued:
+            db.meta_delete(FLASH_KEY)
+    return queued
+
+
+def _flash_list(db: AppDB) -> list[str]:
+    try:
+        value = json.loads(db.meta_get(FLASH_KEY) or "[]")
+    except ValueError:
+        return []
+    return [str(m) for m in value] if isinstance(value, list) else []
 
 
 # -- rendering --------------------------------------------------------------------------
@@ -209,7 +281,7 @@ def banners(request: Request) -> list[str]:
 def base_context(request: Request) -> dict[str, Any]:
     got = _session(request)
     if got is None:
-        return {"user": None, "csrf": "", "ready_count": 0, "banners": []}
+        return {"user": None, "csrf": "", "ready_count": 0, "banners": [], "flashes": list}
     user, csrf = got
     db = get_state(request).db
     return {
@@ -217,6 +289,8 @@ def base_context(request: Request) -> dict[str, Any]:
         "csrf": csrf,
         "ready_count": db.count_proposals("ready"),
         "banners": banners(request),
+        # called by base.html only, so a partial rendered with render() keeps them
+        "flashes": lambda: take_flashes(db),
     }
 
 

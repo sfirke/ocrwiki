@@ -231,3 +231,29 @@ def test_cli_reset_password_no_database(tmp_path, monkeypatch, capsys):
     assert cli.main(["reset-password", "sam"]) == 1
     assert "no app database" in capsys.readouterr().err
     assert not (tmp_path / ".ocrwiki" / "app.db").exists()
+
+
+def test_limiter_reserve_counts_before_verify():
+    lim = LoginLimiter(max_failures=3)
+    held = [lim.reserve("sam", "ip") for _ in range(3)]
+    assert all(t is not None for t in held)
+    assert lim.reserve("sam", "ip") is None
+    assert not lim.check("sam", "ip")
+    lim.release("sam", "ip", held[0])
+    assert lim.reserve("sam", "ip") is not None
+
+
+def test_limiter_reserve_is_atomic_under_concurrency():
+    lim = LoginLimiter(max_failures=5)
+    got, start = [], threading.Barrier(40)
+
+    def attempt():
+        start.wait()
+        got.append(lim.reserve("sam", "ip"))
+
+    threads = [threading.Thread(target=attempt) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(t is not None for t in got) == 5

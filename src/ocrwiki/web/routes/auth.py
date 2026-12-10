@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ocrwiki.appdb import User
@@ -17,15 +17,17 @@ from ocrwiki.auth import (
     verify_password,
     verify_unknown_user,
 )
-from ocrwiki.datarepo.git import GitError
+from ocrwiki.datarepo.git import GitError, redact
 from ocrwiki.packs.loader import BUILTIN_PACKS_DIR, PackSet
 from ocrwiki.packs.manage import PackError, enable_pack
 from ocrwiki.web.deps import (
-    PRELOGIN_COOKIE,
     SESSION_COOKIE,
     CurrentUser,
+    clear_prelogin_cookie,
     clear_session_cookie,
+    flash,
     get_state,
+    prelogin_csrf,
     prelogin_token,
     redirect,
     reload_packs,
@@ -61,7 +63,7 @@ def _sign_in(request: Request, user: User) -> Response:
     raw, _ = new_session(state.db, user.id)
     response = RedirectResponse("/", status_code=303)
     set_session_cookie(response, state.settings, raw)
-    response.delete_cookie(PRELOGIN_COOKIE, path="/")
+    clear_prelogin_cookie(response, state.settings)
     return response
 
 
@@ -92,7 +94,7 @@ def setup_form(request: Request) -> Response:
     return _setup_page(request)
 
 
-@router.post("/setup")
+@router.post("/setup", dependencies=[Depends(prelogin_csrf)])
 def setup_submit(
     request: Request,
     token: Annotated[str, Form()] = "",
@@ -119,6 +121,7 @@ def setup_submit(
                 enable_pack(state.ctx.repo, name, author)
             except (PackError, GitError) as exc:  # the account exists; enable it later
                 log.warning("could not enable pack %s: %s", name, exc)
+                flash(state.db, f"Could not enable pack {name}: {redact(str(exc))}")
     reload_packs(request.app)
     return _sign_in(request, user)
 
@@ -133,7 +136,7 @@ def login_form(request: Request) -> Response:
     return _prelogin_page(request, "login.html", {"error": None, "username": ""})
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(prelogin_csrf)])
 def login_submit(
     request: Request,
     username: Annotated[str, Form()] = "",
@@ -142,9 +145,16 @@ def login_submit(
     state = get_state(request)
     if state.db.user_count() == 0:
         return redirect(request, "/setup")
-    limiter = request.app.state.login_limiter
+    # Count the attempt before checking the password, so a burst of concurrent
+    # attempts can't get past the limits; a success gives the reservations back.
+    by_ip = request.app.state.login_limiter
+    by_user = request.app.state.user_login_limiter
     ip = request.client.host if request.client else "unknown"
-    if not limiter.check(username, ip):
+    ip_stamp = by_ip.reserve(username, ip)
+    user_stamp = by_user.reserve(username, "*") if ip_stamp is not None else None
+    if ip_stamp is None or user_stamp is None:
+        if ip_stamp is not None:
+            by_ip.release(username, ip, ip_stamp)
         return _prelogin_page(request, "login.html", {"error": TOO_MANY, "username": username},
                               status_code=429)
     user = state.db.get_user_by_name(username.strip().lower())
@@ -153,10 +163,10 @@ def login_submit(
     else:
         ok = verify_password(user.password_hash, password)
     if not ok or user is None:
-        limiter.record_failure(username, ip)
         return _prelogin_page(request, "login.html", {"error": BAD_LOGIN, "username": username},
                               status_code=401)
-    limiter.reset(username, ip)
+    by_ip.reset(username, ip)
+    by_user.release(username, "*", user_stamp)
     return _sign_in(request, user)
 
 

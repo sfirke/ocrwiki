@@ -232,6 +232,10 @@ def test_cookie_flags(tmp_path, fake_provider):
     settings = make_settings(tmp_path / "data", insecure=False)
     app = create_app(settings, provider_factory=lambda: fake_provider)
     with TestClient(app, base_url="https://testserver") as client:
+        page = client.get("/setup")
+        pre = page.headers["set-cookie"]
+        assert pre.startswith("__Host-ocrwiki_prelogin=")
+        assert "Secure" in pre and "Path=/" in pre and "Domain" not in pre
         r = do_setup(client, new_setup_token(client))
         assert r.status_code == 303
         cookie = next(v for k, v in r.headers.multi_items()
@@ -330,9 +334,12 @@ def test_no_inline_script_or_style(client_logged_in):
     assert '"includeIndicatorStyles": false' in pages[0]
 
 
-def test_no_secret_in_html(client_logged_in, settings):
+def test_no_secret_in_html(client, setup_token, settings):
     assert settings.secret_key == SECRET_KEY and settings.anthropic_api_key == API_KEY
-    bodies = [client_logged_in.get(p).text for p in ("/", "/healthz")]
+    bodies = [client.get("/setup").text]
+    assert do_setup(client, setup_token).status_code == 303
+    client_logged_in = client
+    bodies += [client_logged_in.get(p).text for p in ("/", "/healthz")]
     _logout(client_logged_in)
     bodies += [client_logged_in.get(p).text for p in ("/login",)]
     bad = _login(client_logged_in, password="wrong password!!")
@@ -356,3 +363,92 @@ def test_shutdown_stops_runner(settings, fake_provider):
     with TestClient(app):
         assert app.state.runner._task is not None
     assert app.state.runner._task is None
+
+
+# -- fix round 1 ------------------------------------------------------------------------
+def test_login_rate_limit_survives_rotating_forwarded_for(settings, fake_provider):
+    """A spoofed X-Forwarded-For per attempt still hits the per-username cap."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    app = create_app(settings, provider_factory=lambda: fake_provider)
+    with TestClient(ProxyHeadersMiddleware(app, trusted_hosts="*")) as c:
+        from ocrwiki.auth import ensure_setup_token
+
+        token = ensure_setup_token(app.state.ocr.db)
+        assert do_setup(c, token).status_code == 303
+        _logout(c)
+        for i in range(25):
+            data = {"username": USERNAME, "password": "wrong password!!",
+                    "csrf_token": prelogin_token(c, "/login")}
+            r = c.post("/login", data=data, headers={"X-Forwarded-For": f"10.0.0.{i}"},
+                       follow_redirects=False)
+            assert r.status_code == 401, i
+        data = {"username": USERNAME, "password": PASSWORD,
+                "csrf_token": prelogin_token(c, "/login")}
+        r = c.post("/login", data=data, headers={"X-Forwarded-For": "10.0.1.1"},
+                   follow_redirects=False)
+        assert r.status_code == 429
+        assert "Too many attempts, try again in 15 minutes" in r.text
+
+
+def test_unsafe_request_without_session_fails_closed(client, setup_token):
+    hits = []
+    client.app.post("/probe")(lambda: hits.append(1) or "changed")
+    r = client.post("/probe", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/setup"
+    r = client.post("/probe", headers={"HX-Request": "true"}, follow_redirects=False)
+    assert r.headers["HX-Redirect"] == "/setup"
+    assert do_setup(client, setup_token).status_code == 303
+    _logout(client)
+    r = client.post("/probe", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert hits == []
+
+
+def test_prelogin_token_expires(client_logged_in, monkeypatch):
+    import time
+
+    from ocrwiki.web import deps
+
+    _logout(client_logged_in)
+    token = prelogin_token(client_logged_in, "/login")
+    monkeypatch.setattr(deps, "_now", lambda: time.time() + 3601)
+    assert _login(client_logged_in, token=token).status_code == 403
+
+
+def test_csrf_failure_is_html_page(client_logged_in):
+    r = client_logged_in.post("/logout")
+    assert r.status_code == 403
+    assert r.headers["content-type"].startswith("text/html")
+    assert "<html" in r.text and "CSRF" in r.text
+    r = client_logged_in.post("/logout", headers={"HX-Request": "true"})
+    assert r.status_code == 403
+    assert r.headers["content-type"].startswith("text/plain")
+
+
+def test_record_push_redacts_credentials(client):
+    from ocrwiki.web.deps import last_push, record_push
+
+    db = client.app.state.ocr.db
+    record_push(db, False, "fatal: unable to access 'https://sam:s3cr3t@example.com/r.git'")
+    got = last_push(db)
+    assert got["ok"] is False and "s3cr3t" not in got["error"] and "sam:" not in got["error"]
+    assert got["at"]
+
+
+def test_setup_pack_failure_is_shown(client, setup_token, monkeypatch):
+    from ocrwiki.packs.manage import PackError
+    from ocrwiki.web.routes import auth as auth_routes
+
+    real = auth_routes.enable_pack
+
+    def flaky(repo, name, author):
+        if name == "vehicle":
+            raise PackError("disk full")
+        return real(repo, name, author)
+
+    monkeypatch.setattr(auth_routes, "enable_pack", flaky)
+    assert do_setup(client, setup_token).status_code == 303
+    html = client.get("/").text
+    assert "Could not enable pack vehicle: disk full" in html
+    assert "Could not enable pack" not in client.get("/").text  # shown once

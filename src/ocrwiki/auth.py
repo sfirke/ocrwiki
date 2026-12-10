@@ -189,6 +189,33 @@ class LoginLimiter:
             recent.append(self._clock())
             self._failures[key] = recent
 
+    def reserve(self, username: str, ip: str) -> float | None:
+        """Atomically check the limit and count this attempt as a failure up front
+        (so concurrent attempts can't overshoot). Returns a handle for ``release``,
+        or None when the limit is reached."""
+        with self._lock:
+            self._calls += 1
+            if self._calls % self.SWEEP_EVERY == 0 or len(self._failures) > self.MAX_KEYS:
+                self._sweep()
+            key = self._key(username, ip)
+            recent = self._recent(key)
+            if len(recent) >= self.max_failures:
+                return None
+            stamp = self._clock()
+            recent.append(stamp)
+            self._failures[key] = recent
+            return stamp
+
+    def release(self, username: str, ip: str, stamp: float) -> None:
+        """Un-count one reserved attempt (it succeeded or was never made)."""
+        with self._lock:
+            key = self._key(username, ip)
+            recent = self._failures.get(key, [])
+            if stamp in recent:
+                recent.remove(stamp)
+            if not recent:
+                self._failures.pop(key, None)
+
     def reset(self, username: str, ip: str) -> None:
         with self._lock:
             self._failures.pop(self._key(username, ip), None)
