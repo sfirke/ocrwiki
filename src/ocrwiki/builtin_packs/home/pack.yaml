@@ -1,0 +1,125 @@
+name: home
+version: 1
+description: Houses, apartments and the systems and appliances in them
+subject_types:
+  property:
+    label: Property
+    template: templates/property.md
+    fields:
+      address: {type: string}
+      year_built: {type: integer}
+  system:
+    label: System
+    template: templates/system.md
+    fields:
+      fuel: {type: string}
+      installed: {x-type: date}
+  appliance:
+    label: Appliance
+    template: templates/appliance.md
+    fields:
+      make: {type: string}
+      model: {type: string}
+      serial: {type: string}
+      installed: {x-type: date}
+      warranty_until: {x-type: date}
+  structure:
+    label: Structure
+    template: templates/structure.md
+    fields:
+      material: {type: string}
+      installed: {x-type: date}
+contact_types:
+  contractor:
+    label: Contractor
+    template: templates/contractor.md
+    fields:
+      trade: {type: string}
+      phone: {type: string}
+      email: {type: string}
+      website: {type: string}
+      license: {type: string}
+event_kinds:
+  service:
+    label: Service
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      next_due: {x-type: date}
+  repair:
+    label: Repair
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      parts: {type: array, items: {type: string}}
+      warranty_until: {x-type: date}
+  upgrade:
+    label: Upgrade
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+  install:
+    label: Install
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      make: {type: string}
+      model: {type: string}
+      warranty_until: {x-type: date}
+  inspection:
+    label: Inspection
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      result: {type: string, enum: [pass, fail, advisory]}
+      next_due: {x-type: date}
+  incident:
+    label: Incident
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      severity: {type: string, enum: [low, medium, high]}
+      claim_number: {type: string}
+  quote:
+    label: Quote
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      valid_until: {x-type: date}
+  bill:
+    label: Bill
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      contractor: {x-type: reference, subject_type: home.contractor}
+      due: {x-type: date}
+      paid: {x-type: date}
+categories:
+  hvac: HVAC
+  plumbing: Plumbing
+  water-heater: Water heater
+  electrical: Electrical
+  roof-and-gutters: Roof and gutters
+  exterior-and-paint: Exterior and paint
+  windows-and-doors: Windows and doors
+  appliances: Appliances
+  foundation-and-basement: Foundation and basement
+  solar-and-battery: Solar and battery
+  safety: Safety
+  pest: Pest
+  yard: Yard
+  septic-or-sewer: Septic or sewer
+  chimney: Chimney
+extraction_hints: |
+  Look for the service address, the equipment make, model and serial number, the work
+  performed, and any warranty terms. Use the date the work was done, not the invoice date.
+agent_rules: |
+  Create one property subject per address. Put each system (heating, plumbing, electrical) under
+  the property, and each appliance or structure under the system or property it belongs to.
+  Create a contractor subject the first time a business appears, and reference it from events.

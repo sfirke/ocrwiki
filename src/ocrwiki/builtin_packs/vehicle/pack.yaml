@@ -1,0 +1,115 @@
+name: vehicle
+version: 1
+description: Cars, trucks, motorcycles and bikes
+subject_types:
+  vehicle:
+    label: Vehicle
+    template: templates/vehicle.md
+    fields:
+      subtype: {type: string, enum: [car, truck, motorcycle, bike, e-bike]}
+      vin: {type: string}
+      power: {type: string, enum: [gas, electric, plug-in hybrid, human, e-assist]}
+      odometer_unit: {type: string, enum: [mi, km]}
+contact_types:
+  shop:
+    label: Shop
+    template: templates/shop.md
+    fields:
+      phone: {type: string}
+      email: {type: string}
+      website: {type: string}
+      address: {type: string}
+event_kinds:
+  service:
+    label: Service
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      parts: {type: array, items: {type: string}}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+      next_due: {x-type: date}
+  repair:
+    label: Repair
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      parts: {type: array, items: {type: string}}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+      warranty_until: {x-type: date}
+  upgrade:
+    label: Upgrade
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      parts: {type: array, items: {type: string}}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+  inspection:
+    label: Inspection
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      result: {type: string, enum: [pass, fail, advisory]}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+      next_due: {x-type: date}
+  incident:
+    label: Incident
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      severity: {type: string, enum: [low, medium, high]}
+      claim_number: {type: string}
+  quote:
+    label: Quote
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+      valid_until: {x-type: date}
+  fuel-or-charge:
+    label: Fuel or charge
+    amount_field: cost
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+      cost: {x-type: money}
+      volume: {x-type: quantity, units: [gal, l, kWh]}
+      station: {type: string}
+  reading:
+    label: Reading
+    fields:
+      odometer: {x-type: quantity, units: [mi, km]}
+  bill:
+    label: Bill
+    amount_field: cost
+    fields:
+      cost: {x-type: money}
+      shop: {x-type: reference, subject_type: vehicle.shop}
+      due: {x-type: date}
+      paid: {x-type: date}
+categories:
+  oil: Oil
+  tires: Tires and rotation
+  brakes: Brakes
+  battery: Battery (12 V and traction)
+  fluids: Fluids
+  filters: Filters
+  wipers: Wipers
+  alignment: Alignment
+  inspection-and-emissions: Inspection and emissions
+  registration-and-tax: Registration and tax
+  recall: Recall
+  body-and-glass: Body and glass
+  charging: Charging
+  drivetrain: Drivetrain (chain, belt, motor)
+extraction_hints: |
+  Look for the VIN, odometer reading and repair-order number. Use the service date, not the
+  invoice date. Bikes and e-bikes usually have no odometer; leave it out rather than guessing.
+  Record parts as short names (brand and part number when printed).
+agent_rules: |
+  Create a vehicle subject for each distinct vehicle, named the way the household says it
+  ("Civic", "Blue Trek"). Create a shop subject (a contact) the first time a business appears,
+  and reference it from later events instead of repeating its name in text.

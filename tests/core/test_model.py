@@ -73,3 +73,8 @@ def test_dump_event_stable_and_round_trips():
     assert '"date": "2026-01-02"' in out
     assert out.index('"a"') < out.index('"b"')
     assert load_event(out) == e
+
+
+def test_event_id_must_be_a_ulid():
+    with pytest.raises(ValidationError):
+        _event(id="../../etc/passwd")

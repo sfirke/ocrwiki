@@ -1,0 +1,27 @@
+name: garden
+version: 1
+description: A garden journal
+subject_types:
+  bed:
+    label: Bed
+    template: templates/bed.md
+    fields:
+      sun: {type: string, enum: [full, partial, shade]}
+event_kinds:
+  planting:
+    label: Planting
+    fields:
+      crop: {type: string}
+      seeds: {x-type: quantity, units: [g, kg]}
+  harvest:
+    label: Harvest
+    fields:
+      crop: {type: string}
+      weight: {x-type: quantity, units: [g, kg]}
+categories:
+  vegetables: Vegetables
+  herbs: Herbs
+extraction_hints: |
+  Look for the crop name and the weight picked.
+agent_rules: |
+  One bed subject per physical bed.

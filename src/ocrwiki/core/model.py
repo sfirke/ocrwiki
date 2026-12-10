@@ -30,7 +30,7 @@ class Subject(BaseModel):
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str
+    id: str = Field(pattern=r"^[0-9A-HJKMNP-TV-Z]{26}$")
     date: date
     subject: str
     kind: str

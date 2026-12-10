@@ -1,0 +1,38 @@
+from pathlib import Path
+
+import pytest
+
+from ocrwiki.core.model import Subject
+from ocrwiki.core.registry import Registry
+from ocrwiki.packs.loader import BUILTIN_PACKS_DIR, PackSet
+
+FIXTURE_PACKS = Path(__file__).parent / "fixtures" / "packs"
+
+
+@pytest.fixture
+def builtin_packs() -> PackSet:
+    packs, errors = PackSet.load(BUILTIN_PACKS_DIR)
+    assert errors == []
+    return packs
+
+
+@pytest.fixture
+def garden_packs() -> PackSet:
+    packs, errors = PackSet.load(FIXTURE_PACKS)
+    assert errors == []
+    return packs
+
+
+@pytest.fixture
+def registry() -> Registry:
+    return Registry([
+        Subject(id="car", type="vehicle.vehicle", name="Car"),
+        Subject(id="joes-garage", type="vehicle.shop", name="Joe's Garage"),
+        Subject(id="home", type="home.property", name="Home"),
+        Subject(id="furnace", type="home.appliance", name="Furnace", parent="home"),
+    ])
+
+
+@pytest.fixture
+def registry_with_furnace(registry) -> Registry:
+    return registry
