@@ -1,0 +1,45 @@
+[project]
+name = "ocrwiki"
+version = "0.1.0"
+description = "Self-hosted app that turns receipts into a git-backed maintenance wiki"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "jinja2",
+    "pydantic>=2",
+    "pyyaml",
+    "jsonschema",
+    "argon2-cffi",
+    "python-ulid",
+    "markdown-it-py",
+    "pillow",
+    "pillow-heif",
+    "anthropic",
+    "python-multipart",
+]
+
+[project.scripts]
+ocrwiki = "ocrwiki.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "httpx", "ruff", "reportlab"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ocrwiki"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
