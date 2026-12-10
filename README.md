@@ -1,2 +1,66 @@
 # ocrwiki
-What to do with your Oil Change Receipts
+
+Self-hosted app that turns receipts and other household documents into a
+git-backed wiki. Raw files are stored in git-lfs; the wiki is plain markdown in
+a git repository you own.
+
+## Quick start
+
+```bash
+mkdir -p data && cp .env.example .env   # fill in SECRET_KEY and ANTHROPIC_API_KEY
+docker run -d --name ocrwiki --env-file .env -p 8000:8000 -v ./data:/data ghcr.io/<owner>/ocrwiki:latest
+docker logs ocrwiki | grep "Setup token"
+```
+
+Open `http://localhost:8000/setup`, paste the token, and create your account.
+To build the image yourself: `docker build -t ocrwiki:dev .` and use `ocrwiki:dev`.
+
+The container runs as UID 1000, so `./data` must be writable by that user
+(`chown 1000 data`). The image trusts `/data` in git's `safe.directory` list,
+so a volume owned by another UID still works for git once it is writable.
+
+Forgotten password: `docker exec -it ocrwiki ocrwiki reset-password <username>`.
+
+## Behind a reverse proxy
+
+Session cookies are marked Secure, so serve the app over TLS. With Caddy:
+
+```
+wiki.example.com {
+    request_body { max_size 600MB }
+    reverse_proxy localhost:8000
+}
+```
+
+- Set a request body limit at the proxy. Multipart uploads are spooled to disk
+  before the app's own 512 MB cap is applied.
+- uvicorn only trusts `X-Forwarded-*` headers from `127.0.0.1` by default. If
+  the proxy reaches the container from another address (for instance over a
+  docker network), set `FORWARDED_ALLOW_IPS` to its IP or subnet; otherwise
+  client addresses (used for login rate limiting) will be the proxy's.
+- For a LAN-only trial over plain http, set `OCRWIKI_INSECURE_COOKIES=1`.
+
+## Backup
+
+The data directory is a git repository, so it is its own backup. Set
+`DATA_REMOTE` to a git URL and the app pushes after each change. For SSH, mount
+a deploy key:
+
+```bash
+docker run ... -v ~/.ssh/ocrwiki_deploy:/home/ocrwiki/.ssh/id_ed25519:ro ...
+```
+
+Pushes are best-effort: a failed push is reported and the next change pushes everything; it
+never blocks ingesting. If the remote is on GitHub, set the LFS budget to $0
+(so an overrun fails rather than bills) and avoid CI jobs that clone the data
+repo, since each clone counts against LFS bandwidth.
+
+## Configuration
+
+See `.env.example` for every environment variable.
+
+## Verification status
+
+The image has been built and smoke-tested end to end up to the model call:
+setup, login, upload, job queueing and the failure path with a dummy API key.
+Approving a proposal with a live model key has not yet been run.
