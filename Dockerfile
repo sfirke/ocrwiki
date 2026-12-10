@@ -1,14 +1,15 @@
 FROM python:3.12-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git git-lfs poppler-utils \
+    && apt-get install -y --no-install-recommends git git-lfs openssh-client poppler-utils \
     && rm -rf /var/lib/apt/lists/* \
     && git lfs install --system \
-    && git config --system --add safe.directory /data
+    && git config --system --add safe.directory "*"
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
+    UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:$PATH" \
     DATA_DIR=/data

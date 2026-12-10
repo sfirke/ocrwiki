@@ -7,7 +7,7 @@
 .ruff_cache
 __pycache__
 *.pyc
-data
+/data
 /tests
 docs
 .env

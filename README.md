@@ -9,15 +9,15 @@ a git repository you own.
 ```bash
 mkdir -p data && cp .env.example .env   # fill in SECRET_KEY and ANTHROPIC_API_KEY
 docker run -d --name ocrwiki --env-file .env -p 8000:8000 -v ./data:/data ghcr.io/<owner>/ocrwiki:latest
-docker logs ocrwiki | grep "Setup token"
+docker logs ocrwiki 2>&1 | grep "Setup token"
 ```
 
 Open `http://localhost:8000/setup`, paste the token, and create your account.
 To build the image yourself: `docker build -t ocrwiki:dev .` and use `ocrwiki:dev`.
 
 The container runs as UID 1000, so `./data` must be writable by that user
-(`chown 1000 data`). The image trusts `/data` in git's `safe.directory` list,
-so a volume owned by another UID still works for git once it is writable.
+(`chown 1000 data`). Git's `safe.directory` is set to `*` in the image, so a volume owned by
+another UID still works for git once it is writable.
 
 Forgotten password: `docker exec -it ocrwiki ocrwiki reset-password <username>`.
 
@@ -43,11 +43,15 @@ wiki.example.com {
 ## Backup
 
 The data directory is a git repository, so it is its own backup. Set
-`DATA_REMOTE` to a git URL and the app pushes after each change. For SSH, mount
-a deploy key:
+`DATA_REMOTE` to an SSH URL (for example `git@github.com:you/wiki.git`) and the
+app pushes after each change. Use a deploy key, not an https URL with an
+embedded token. Mount the key (mode 0600, readable by UID 1000) and a
+`known_hosts` file, for instance one seeded with `ssh-keyscan github.com`:
 
 ```bash
-docker run ... -v ~/.ssh/ocrwiki_deploy:/home/ocrwiki/.ssh/id_ed25519:ro ...
+docker run ... \
+  -v ~/.ssh/ocrwiki_deploy:/home/ocrwiki/.ssh/id_ed25519:ro \
+  -v ~/.ssh/ocrwiki_known_hosts:/home/ocrwiki/.ssh/known_hosts:ro ...
 ```
 
 Pushes are best-effort: a failed push is reported and the next change pushes everything; it
@@ -58,9 +62,3 @@ repo, since each clone counts against LFS bandwidth.
 ## Configuration
 
 See `.env.example` for every environment variable.
-
-## Verification status
-
-The image has been built and smoke-tested end to end up to the model call:
-setup, login, upload, job queueing and the failure path with a dummy API key.
-Approving a proposal with a live model key has not yet been run.
