@@ -8,3 +8,7 @@ build/
 *.egg-info/
 .superpowers/
 .claude/
+
+# Local secrets and personal test documents
+.env
+sam_test_docs/
