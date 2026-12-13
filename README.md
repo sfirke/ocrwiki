@@ -17,6 +17,9 @@ docker logs ocrwiki 2>&1 | grep "Setup token"
 
 Open `http://localhost:8000/setup`, paste the token, and create your account.
 
+Set `TZ` in `.env` (for example `TZ=America/Detroit`) so the assistant reads "today" in a
+note as your local date; the container otherwise runs in UTC.
+
 Session cookies are Secure, which browsers accept over plain http only from
 `localhost` (and Safari not even there). To try it over plain http from another
 machine, or in Safari, add `OCRWIKI_INSECURE_COOKIES=1` to `.env`; for real use,

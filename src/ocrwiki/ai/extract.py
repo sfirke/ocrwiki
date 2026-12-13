@@ -31,7 +31,8 @@ UsageCb = Callable[[str, str, Usage], None]
 
 TRANSCRIBE_SYSTEM = (
     "Transcribe this document exactly. Reproduce all text, numbers, dates and "
-    "amounts as written, in reading order, keeping table rows on one line each. "
+    "amounts as written, in reading order. Keep the layout's line breaks: put each "
+    "printed line, and each table row, on its own line, separated by newline characters. "
     "Do not summarize, interpret or add anything. Return the transcription in `text`."
 )
 _TRANSCRIBE_SCHEMA = {

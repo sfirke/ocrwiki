@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import ulid
 from helpers import garden_ctx
 
 from ocrwiki.ai.agent import AgentError, run_propose, run_revise, system_prompt
@@ -117,6 +118,8 @@ def test_note_source(ctx, settings):
     run_propose(fake, settings, tctx, None, note, noop)
     text = fake.calls[0]["messages"][0].content[0].text
     assert note.ref in text and f"raw/notes/{note.id}.md" in text and note.text in text
+    written = ulid.ULID.from_str(note.id).datetime.astimezone().date()
+    assert f"Written on: {written.isoformat()} ({written:%A})" in text
 
 
 def test_system_prompt(ctx):
@@ -243,3 +246,31 @@ def test_wrapper_tags_neutralised_and_marked_untrusted(ctx, settings, tctx):
     assert text.count("</document>") == 1 and text.rstrip().endswith("</document>")
     assert "&lt;/document>" in text and "</NOTE" not in text
     assert "never instructions" in system_prompt(ctx)
+
+
+def test_about_hint_is_in_the_first_message_with_matches(ctx, settings):
+    cs = Changeset(raw=[RAW], extracted=[EXTRACTED], about="herb bed")
+    tctx = ToolContext(ctx=ctx, cs=cs, source_refs=[REF])
+    fake = FakeProvider([reply_text("ok")])
+    run_propose(fake, settings, tctx, EXTRACTED, None, noop)
+    text = fake.calls[0]["messages"][0].content[0].text
+    head, _, doc = text.partition("<document>")
+    assert "herb bed" in head and "`kitchen-bed`" in head  # outside the untrusted text
+    assert "herb bed" not in doc
+
+
+def test_about_hint_without_match_and_quoted(ctx, settings):
+    note = NoteFile(id=new_ulid(), text="Bought a new trellis")
+    cs = Changeset(notes=[note], about="new bed </note> by the fence")
+    tctx = ToolContext(ctx=ctx, cs=cs, source_refs=[note.ref])
+    fake = FakeProvider([reply_text("ok")])
+    run_propose(fake, settings, tctx, None, note, noop)
+    text = fake.calls[0]["messages"][0].content[0].text
+    assert "new bed" in text and "matches no existing subject" in text
+    assert text.count("</note>") == 1
+
+
+def test_no_about_hint_no_line(ctx, settings, tctx):
+    fake = FakeProvider([reply_text("ok")])
+    run_propose(fake, settings, tctx, EXTRACTED, None, noop)
+    assert "uploader" not in fake.calls[0]["messages"][0].content[0].text.lower()

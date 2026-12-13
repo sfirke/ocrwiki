@@ -149,6 +149,8 @@ class Changeset(BaseModel):
     events: list[Event] = []  # new events, or updates to committed ones (same id)
     page_edits: list[PageEdit] = []
     removed_events: list[EventId] = []  # ids of committed events to delete
+    # who or what the uploader said the source is for (a subject's name); a hint, not a rule
+    about: str | None = Field(default=None, max_length=200)
 
     def undecided_subjects(self) -> list[NewSubject]:
         return [ns for ns in self.new_subjects if ns.decision == "pending"]
@@ -187,6 +189,7 @@ class Changeset(BaseModel):
         others = {ns.subject.id for ns in out.new_subjects if ns is not target}
         all_taken = set(taken) | {s.id for s in registry.subjects} | others
         new_id = unique_id(slugify(new_name), all_taken)
+        old_name = target.subject.name
         target.subject.id = new_id
         target.subject.name = new_name
         out._remap_refs({old_id: new_id}, packs)
@@ -197,6 +200,12 @@ class Changeset(BaseModel):
             if new_path is not None and new_path != old_path:
                 moves[old_path] = new_path
         _move_new_pages(out.page_edits, moves)
+        own_page = after.get(new_id)
+        for pe in out.page_edits:  # a title that was the old name follows the rename
+            if pe.base_sha256 is None and pe.path == own_page:
+                first, nl, rest = pe.content.partition("\n")
+                if first.strip() == f"# {old_name}":
+                    pe.content = f"# {new_name}{nl}{rest}"
         return out
 
     def apply_subject_decisions(self, registry: Registry, packs: PackSet) -> Changeset:

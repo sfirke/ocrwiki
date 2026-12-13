@@ -293,6 +293,7 @@ def _review_page(request: Request, state: AppState, p: Proposal, *,
         context = {"p": p, "source": _source(cs), "errors": [], "blocked": None,
                    "agent_summary": None}
     context["action_error"] = action_error
+    context["about"] = cs.about
     return render(request, "review.html", context, status_code)
 
 

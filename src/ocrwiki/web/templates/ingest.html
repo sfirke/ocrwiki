@@ -13,6 +13,10 @@
     <label>Files
       <input type="file" name="files" multiple accept="{{ accept }}" required>
     </label>
+    <label>For (optional)
+      <input name="about" list="subject-names" maxlength="200" autocomplete="off">
+      <small>The subject these files are about, if you know it. Leave blank to let the assistant decide.</small>
+    </label>
     <label>Batch label (optional)
       <input name="batch_label" maxlength="200" autocomplete="off">
     </label>
@@ -30,9 +34,16 @@
       <textarea name="text" rows="4" required
                 placeholder="Paid the yearly fee today; the next one is due in March"></textarea>
     </label>
+    <label>For (optional)
+      <input name="about" list="subject-names" maxlength="200" autocomplete="off">
+      <small>The subject this note is about, if you know it.</small>
+    </label>
     <button type="submit">Add note</button>
   </form>
 </section>
+<datalist id="subject-names">
+  {%- for name in subject_names %}<option value="{{ name }}">{% endfor %}
+</datalist>
 <section id="ingest-results" aria-live="polite">
   {% if rows is not none or error %}{% include "ingest_results.html" %}{% endif %}
 </section>

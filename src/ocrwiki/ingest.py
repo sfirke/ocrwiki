@@ -47,6 +47,11 @@ def _one_line(text: str, fallback: str) -> str:
     return text[:MAX_TITLE_CHARS].strip() or fallback
 
 
+def clean_about(text: str | None) -> str | None:
+    """The uploader's "for" hint on one line, whitespace collapsed; None when blank."""
+    return _one_line(" ".join((text or "").split()), "") or None
+
+
 def clean_title(name: str) -> str:
     """A proposal title from an upload's name: its base name only."""
     return _one_line(name.replace("\\", "/").rsplit("/", 1)[-1], "upload")
@@ -78,8 +83,10 @@ def _known(app: AppState, h: str) -> str | None:
 
 
 def accept_files(
-    app: AppState, files: list[tuple[str, bytes]], batch_label: str | None
+    app: AppState, files: list[tuple[str, bytes]], batch_label: str | None,
+    about: str | None = None,
 ) -> list[IngestOutcome]:
+    about = clean_about(about)
     with _accept_lock:
         outcomes: list[IngestOutcome | None] = []
         accepted: list[tuple[int, str, RawFile]] = []  # (index, title, raw)
@@ -118,7 +125,7 @@ def accept_files(
 
         if accepted:
             try:
-                _create_proposals(app, accepted, batch_label, outcomes)
+                _create_proposals(app, accepted, batch_label, about, outcomes)
             except BaseException:
                 for _, _, raw in accepted:  # no proposal points at them
                     (app.settings.staging_dir / raw.staged_name).unlink(missing_ok=True)
@@ -127,12 +134,13 @@ def accept_files(
 
 
 def _create_proposals(app: AppState, accepted: list[tuple[int, str, RawFile]],
-                      batch_label: str | None, outcomes: list[IngestOutcome | None]) -> None:
+                      batch_label: str | None, about: str | None,
+                      outcomes: list[IngestOutcome | None]) -> None:
     """One transaction: the batch (for more than one file), proposals and jobs."""
     with app.db.transaction():
         batch_id = app.db.create_batch(batch_label) if len(accepted) > 1 else None
         for i, title, raw in accepted:
-            cs = Changeset(raw=[raw])
+            cs = Changeset(raw=[raw], about=about)
             p = app.db.create_proposal(title, raw.ref, batch_id=batch_id,
                                        changeset_json=cs.model_dump_json())
             app.db.enqueue_job("ingest", {"hash": raw.hash, "ext": raw.ext},
@@ -140,7 +148,7 @@ def _create_proposals(app: AppState, accepted: list[tuple[int, str, RawFile]],
             outcomes[i] = IngestOutcome(title, "queued", "queued", p.id)
 
 
-def accept_note(app: AppState, text: str) -> IngestOutcome:
+def accept_note(app: AppState, text: str, about: str | None = None) -> IngestOutcome:
     text = text.strip()
     if not text:
         return IngestOutcome("note", "rejected", "empty note")
@@ -149,7 +157,7 @@ def accept_note(app: AppState, text: str) -> IngestOutcome:
     title = _one_line("Note: " + text.splitlines()[0], "Note")
     note = NoteFile(id=new_ulid(), text=text)
     with _accept_lock, app.db.transaction():
-        cs = Changeset(notes=[note])
+        cs = Changeset(notes=[note], about=clean_about(about))
         p = app.db.create_proposal(title, note.ref, changeset_json=cs.model_dump_json())
         app.db.enqueue_job("ingest_note", {"note_id": note.id}, p.id)
     return IngestOutcome(title, "queued", "queued", p.id)

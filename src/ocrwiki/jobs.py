@@ -87,9 +87,11 @@ class JobRun:
 
 
 def _base_changeset(cs: Changeset) -> Changeset:
-    """The source part of a changeset (documents, notes, extraction) without any earlier
-    agent output, so a job that is run again proposes from scratch."""
-    return Changeset(raw=cs.raw, notes=cs.notes, extracted=cs.extracted).model_copy(deep=True)
+    """The source part of a changeset (documents, notes, extraction, the uploader's
+    hint) without any earlier agent output, so a job that is run again proposes from
+    scratch."""
+    return Changeset(raw=cs.raw, notes=cs.notes, extracted=cs.extracted,
+                     about=cs.about).model_copy(deep=True)
 
 
 def _save_outcome(run: JobRun, cs: Changeset, outcome: AgentOutcome) -> None:

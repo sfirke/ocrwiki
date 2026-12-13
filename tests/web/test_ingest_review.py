@@ -705,3 +705,26 @@ def test_heic_source_is_a_link_not_an_img(web, pending_proposal):
     raw = f"/files/staged/{cs.raw[0].hash}"
     assert f'<img src="{raw}"' not in page
     assert f'<a href="{raw}">Open the uploaded HEIC</a>' in page
+
+
+def test_ingest_forms_offer_about_with_subject_names(web, ready_proposal):
+    page = web.get("/ingest").text
+    assert page.count('name="about"') == 2 and 'list="subject-names"' in page
+    assert '<datalist id="subject-names">' in page and 'value="Furnace"' not in page
+    r = web.post(f"/review/{ready_proposal}/approve", data=csrf(web))
+    assert r.status_code == 200
+    assert 'value="Furnace"' in web.get("/ingest").text
+
+
+def test_upload_and_note_store_about_and_review_shows_it(web, pdf_bytes):
+    r = web.post("/ingest/files", data={"about": "Home", **csrf(web)},
+                 files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))])
+    pid = proposal_id_from(r)
+    cs = Changeset.model_validate_json(state_of(web).db.get_proposal(pid).changeset_json)
+    assert cs.about == "Home"
+    assert "For: Home" in web.get(f"/review/{pid}").text.replace("<strong>", "").replace(
+        "</strong>", "")
+    r = web.post("/ingest/note", data={"text": "Fixed the gate", "about": "Home", **csrf(web)})
+    cs = Changeset.model_validate_json(
+        state_of(web).db.get_proposal(proposal_id_from(r)).changeset_json)
+    assert cs.about == "Home"

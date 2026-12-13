@@ -152,3 +152,20 @@ def test_find_open_proposal(app, pdf_bytes):
     assert app.db.find_open_proposal(ref).id == o.proposal_id
     app.db.update_proposal(o.proposal_id, status="approved")
     assert app.db.find_open_proposal(ref) is None
+
+
+def test_about_is_stored_on_each_proposal(app, pdf_bytes):
+    outs = accept_files(app, [("a.pdf", pdf_bytes), ("b.png", PNG)], None,
+                        about="  the   Odyssey\n")
+    for o in outs:
+        cs = Changeset.model_validate_json(app.db.get_proposal(o.proposal_id).changeset_json)
+        assert cs.about == "the Odyssey"
+    [o] = accept_files(app, [("c.jpg", b"\xff\xd8\xff1")], None, about="   ")
+    cs = Changeset.model_validate_json(app.db.get_proposal(o.proposal_id).changeset_json)
+    assert cs.about is None
+
+
+def test_note_about(app):
+    o = accept_note(app, "Rotated the tires", about="Fusion" + "x" * 500)
+    cs = Changeset.model_validate_json(app.db.get_proposal(o.proposal_id).changeset_json)
+    assert cs.about.startswith("Fusion") and len(cs.about) == 200

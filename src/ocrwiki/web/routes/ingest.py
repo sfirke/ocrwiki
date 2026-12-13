@@ -34,6 +34,12 @@ async def _read_capped(upload: UploadFile, limit: int) -> bytes:
     return b"".join(parts)
 
 
+def _page_context(request: Request) -> dict:
+    """What the forms need: the accepted types and subject names for the "For" field."""
+    names = sorted({s.name for s in get_state(request).ctx.registry().subjects}, key=str.lower)
+    return {"accept": ACCEPT, "subject_names": names}
+
+
 def _results(request: Request, outcomes: list[IngestOutcome], error: str | None = None,
              status_code: int = 200) -> Response:
     """The results partial (HTMX) or page. An HTMX request always gets a 200, since
@@ -46,7 +52,9 @@ def _results(request: Request, outcomes: list[IngestOutcome], error: str | None 
     for o in outcomes:
         p = db.get_proposal(o.proposal_id) if o.proposal_id is not None else None
         rows.append({"o": o, "batch_id": p.batch_id if p else None})
-    context = {"rows": rows, "error": error, "accept": ACCEPT}
+    context = {"rows": rows, "error": error}
+    if not is_htmx:
+        context |= _page_context(request)
     name = "ingest_results.html" if is_htmx else "ingest.html"
     return render(request, name, context, status_code)
 
@@ -76,7 +84,8 @@ router = APIRouter(route_class=_UploadRoute)
 
 @router.get("/ingest")
 def ingest_page(request: Request, user: CurrentUser) -> Response:
-    return render(request, "ingest.html", {"rows": None, "error": None, "accept": ACCEPT})
+    return render(request, "ingest.html",
+                  {"rows": None, "error": None, **_page_context(request)})
 
 
 @router.post("/ingest/files")
@@ -85,6 +94,7 @@ async def ingest_files(
     user: CurrentUser,
     files: Annotated[list[UploadFile], File()] = [],  # noqa: B006 (FastAPI copies it)
     batch_label: Annotated[str, Form()] = "",
+    about: Annotated[str, Form()] = "",
 ) -> Response:
     files = [f for f in files if f.filename or f.size]
     if not files:
@@ -99,14 +109,15 @@ async def ingest_files(
     label = batch_label.strip()[:200] or None
 
     def finish() -> Response:  # hashing, staging, sqlite: off the event loop
-        return _results(request, accept_files(get_state(request), data, label))
+        return _results(request, accept_files(get_state(request), data, label, about))
 
     return await asyncio.to_thread(finish)
 
 
 @router.post("/ingest/note")
 def ingest_note(
-    request: Request, user: CurrentUser, text: Annotated[str, Form()] = ""
+    request: Request, user: CurrentUser, text: Annotated[str, Form()] = "",
+    about: Annotated[str, Form()] = "",
 ) -> Response:
-    outcome = accept_note(get_state(request), text)
+    outcome = accept_note(get_state(request), text, about)
     return _results(request, [outcome])

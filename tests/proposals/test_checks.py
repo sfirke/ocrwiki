@@ -513,3 +513,14 @@ def test_unsafe_page_paths_are_rejected(make_repo, registry, builtin_packs, path
     assert set(codes(errors)) <= {"page_count", "stale"}
     assert any(e.code == "page_count" and "not a valid page path" in e.message
                for e in errors)
+
+
+def test_rename_retitles_the_new_page_heading(registry, builtin_packs):
+    out = _house_cs().rename_new_subject("new-house", "Home", set(), registry, builtin_packs)
+    pages = {p.path: p.content for p in out.page_edits}
+    assert pages["wiki/home-2.md"].startswith("# Home\n")
+    assert pages["wiki/home-2/boiler.md"].startswith("# Boiler\n")  # others untouched
+    cs = _house_cs()
+    cs.page_edits[0].content = f"# Our place\n{START}\n{END}\n"  # a custom title is kept
+    out = cs.rename_new_subject("new-house", "Home", set(), registry, builtin_packs)
+    assert out.page_edits[0].content.startswith("# Our place\n")

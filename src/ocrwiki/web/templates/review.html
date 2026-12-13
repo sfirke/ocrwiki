@@ -15,6 +15,7 @@
     {% endif %}
   {% endif %}
   {% if source.note %}<blockquote class="note">{{ source.note }}</blockquote>{% endif %}
+  {% if about %}<p><strong>For:</strong> {{ about }}</p>{% endif %}
   {% if source.summary %}<p><strong>Extracted:</strong> {{ source.summary }}</p>{% endif %}
   {% if agent_summary %}<p><strong>Assistant:</strong> {{ agent_summary }}</p>{% endif %}
   {% if source.warnings %}

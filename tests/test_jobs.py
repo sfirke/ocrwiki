@@ -317,3 +317,14 @@ async def test_start_refuses_while_a_job_is_still_running(app):
     with app.job_lock:
         with pytest.raises(RuntimeError, match="still running"):
             JobRunner(app).start()
+
+
+def test_about_survives_the_job_and_reaches_the_agent(app, fake_provider, pdf_bytes):
+    fake_provider.script += [FIELDS, *agent_script()]
+    [o] = accept_files(app, [("r.pdf", pdf_bytes)], None, about="Kitchen bed")
+    pid = o.proposal_id
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).status == "ready"
+    assert cs_of(app, pid).about == "Kitchen bed"
+    chat = next(c for c in fake_provider.calls if c["method"] == "chat")
+    assert "Kitchen bed" in chat["messages"][0].content[0].text
