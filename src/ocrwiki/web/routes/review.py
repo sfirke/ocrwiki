@@ -25,7 +25,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 
 from ocrwiki.appdb import Proposal, User
-from ocrwiki.core.model import Event
+from ocrwiki.core.model import Event, event_path, load_event
 from ocrwiki.core.registry import Registry
 from ocrwiki.datarepo.git import GitError, redact
 from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
@@ -167,12 +167,27 @@ def event_row(state: AppState, e: Event, form: dict[str, str] | None = None,
     values.update(form or {})
     return {
         "id": e.id,
+        "change": _change_label(state, e),
         "kind": kind.label if kind is not None else e.kind,
         "amount_field": amount_field,
         "currency": money.get("currency") or DEFAULT_CURRENCY,
         "vals": values,
         "errors": errors or {},
     }
+
+
+def _change_label(state: AppState, e: Event) -> str | None:
+    """How the event changes the ledger, when it is already there: None for a new event."""
+    path = state.ctx.root / event_path(e.id)
+    if not path.is_file():
+        return None
+    try:
+        before = load_event(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return "Existing event: changed"
+    if e.sources != before.sources and e.model_copy(update={"sources": before.sources}) == before:
+        return "Existing event: adds this document as a source"
+    return "Existing event: changed"
 
 
 def _event_groups(state: AppState, cs: Changeset, decided: Changeset,

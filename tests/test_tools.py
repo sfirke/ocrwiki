@@ -79,8 +79,8 @@ def test_every_tool_spec_is_strict_compatible():
     names = [s.name for s in TOOL_SPECS]
     assert len(names) == len(set(names))
     assert {"list_subjects", "read_page", "search", "list_events", "read_agents_md",
-            "propose_subject", "add_event", "propose_event_update", "propose_event_removal",
-            "propose_page_edit", "finish"} == set(names)
+            "propose_subject", "add_event", "propose_event_update", "propose_event_source",
+            "propose_event_removal", "propose_page_edit", "finish"} == set(names)
     for spec in TOOL_SPECS:
         assert spec.input_schema["type"] == "object"
         _assert_strict(spec.input_schema, spec.name)
@@ -151,6 +151,35 @@ def test_event_update_and_removal(tctx, committed):
     err(tctx, "propose_event_update", {"id": committed.id, "changes_json": '{"summary": "x"}'})
     err(tctx, "propose_event_removal", {"id": new_ulid()})
     err(tctx, "propose_event_removal", {"id": "../../AGENTS"})
+
+
+NEW_REF = "sha256:" + "d" * 64
+
+
+def test_event_source_appends_current_source(ctx, committed):
+    tctx = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[NEW_REF])
+    out = ok(tctx, "propose_event_source", {"id": committed.id})
+    assert out == {"id": committed.id, "sources": [GARDEN_REF, NEW_REF]}
+    upd = tctx.cs.events[0]
+    assert upd.id == committed.id and upd.sources == [GARDEN_REF, NEW_REF]
+    assert upd.summary == committed.summary and upd.fields == committed.fields
+    # a second call changes nothing and says so
+    assert "already cites" in err(tctx, "propose_event_source", {"id": committed.id})
+    assert tctx.cs.events[0].sources == [GARDEN_REF, NEW_REF]
+
+
+def test_event_source_on_pending_event_and_errors(ctx, committed):
+    tctx = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[NEW_REF])
+    new_id = ok(tctx, "add_event", {**EVENT, "sources": [GARDEN_REF]})["id"]
+    ok(tctx, "propose_event_source", {"id": new_id})
+    assert [e.sources for e in tctx.cs.events] == [[GARDEN_REF, NEW_REF]]
+    # the committed event already cites the garden document
+    garden = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[GARDEN_REF])
+    assert "already cites" in err(garden, "propose_event_source", {"id": committed.id})
+    assert garden.cs == Changeset()
+    err(tctx, "propose_event_source", {"id": new_ulid()})
+    ok(tctx, "propose_event_removal", {"id": committed.id})
+    assert "removed" in err(tctx, "propose_event_source", {"id": committed.id})
 
 
 def test_page_edit_outside_wiki_rejected(tctx):

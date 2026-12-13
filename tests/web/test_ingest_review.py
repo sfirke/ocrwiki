@@ -435,6 +435,33 @@ def test_remove_event(web, ready_proposal):
     assert r.status_code == 404
 
 
+def test_second_copy_adds_source_to_existing_event(web, ready_proposal, pdf_bytes, run_jobs,
+                                                   fake_provider, data_dir):
+    page = web.get(f"/review/{ready_proposal}").text
+    assert "Existing event" not in page  # a new event carries no label
+    r = web.post(f"/review/{ready_proposal}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    first = cs_of(web, ready_proposal)
+    eid, first_ref = first.events[0].id, first.events[0].sources[0]
+
+    photo = pdf_bytes + b"\n% another copy of the same invoice\n"  # a different hash
+    pid = _upload(web, photo, run_jobs, fake_provider, [
+        reply_tools(tool_use("propose_event_source", {"id": eid})),
+        reply_tools(tool_use("finish", {"summary": "Another copy of the furnace invoice"})),
+    ])
+    page = web.get(f"/review/{pid}").text
+    assert "Existing event: adds this document as a source" in page
+    assert "disabled" not in approve_button(page)
+    r = web.post(f"/review/{pid}/event/{eid}", data={"summary": "Furnace tune-up"},
+                 headers=hx(web))
+    assert r.status_code == 200 and "Existing event: changed" in r.text
+    r = web.post(f"/review/{pid}/approve", data=csrf(web), follow_redirects=False)
+    assert r.status_code == 303
+    ev_file = next((data_dir / "ledger" / "events").glob(f"{eid}*"))
+    text = ev_file.read_text()
+    assert first_ref in text and cs_of(web, pid).raw[0].hash in text
+
+
 # -- page edits -----------------------------------------------------------------------
 def test_page_edit_and_diff(web, ready_proposal):
     page = web.get(f"/review/{ready_proposal}").text

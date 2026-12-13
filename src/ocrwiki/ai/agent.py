@@ -52,6 +52,9 @@ approves it, and your tools only change that changeset.
   and fields). Propose a new subject only when nothing existing fits.
 - Record each distinct thing that happened as an event with add_event, on the subject it
   concerns. One source may touch several subjects.
+- If an event already records what the source shows (another copy of the same bill,
+  or a receipt for work already on the ledger), don't add a second event: cite the
+  source on the existing one with propose_event_source.
 - Cite every claim you write on a page with a markdown link to the source file, relative
   to the page's own location: from `wiki/<id>.md` the link is `../raw/<file>`, from
   `wiki/<parent>/<id>.md` it is `../../raw/<file>`.

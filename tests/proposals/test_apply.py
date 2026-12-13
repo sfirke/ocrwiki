@@ -285,6 +285,20 @@ def test_updated_event_overwritten(ctx, staged_pdf):
     assert [e.summary for e in ctx.index.events_for("car")] == ["Oil and filter change"]
 
 
+def test_second_copy_cites_existing_event(ctx, staged_pdf):
+    """A second copy of a recorded document is committed as an extra source on the
+    existing event, and adds no event."""
+    ev = oil_change(staged_pdf)
+    approve(ctx, cs(staged_pdf, events=[ev]), AUTHOR, "first")
+    photo = stage(ctx, b"%PDF-1.4 photo of the Midas invoice\n", "upload-2.pdf")
+    cited = ev.model_copy(update={"sources": [staged_pdf.ref, photo.ref]})
+    res = approve(ctx, Changeset(raw=[photo.raw], extracted=[extracted(photo)],
+                                 events=[cited]), AUTHOR, "second copy")
+    assert (ctx.root / event_path(ev.id)).read_text() == dump_event(cited)
+    assert f"raw/{photo.hash}.pdf" in changed_files(ctx, res.sha)
+    assert [e.id for e in ctx.index.events_for("car")] == [ev.id]
+
+
 def test_empty_changeset_raises(ctx, staged_pdf):
     approve(ctx, cs(staged_pdf), AUTHOR, "first")
     before = ctx.repo.head()

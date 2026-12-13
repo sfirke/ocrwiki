@@ -287,6 +287,30 @@ def propose_event_update(tctx: ToolContext, id: str, changes_json: str) -> dict:
                         + ", ".join(EVENT_UPDATE_KEYS))
     if not changes:
         raise ToolError("changes_json has no changes")
+    pos, base = _event_to_change(tctx, id)
+    try:
+        updated = Event.model_validate({**base.model_dump(mode="json"), **changes})
+    except ValidationError as err:
+        raise ToolError("invalid event: " + _validation_message(err)) from err
+    _check_event(tctx, updated)
+    _put_event(tctx, pos, updated)
+    return {"id": id}
+
+
+def propose_event_source(tctx: ToolContext, id: str) -> dict:
+    """Cite the current source on an existing event, for a copy of something already
+    recorded. Sources are only ever added, so an event never loses its provenance."""
+    pos, base = _event_to_change(tctx, id)
+    extra = [ref for ref in tctx.source_refs if ref not in base.sources]
+    if not extra:
+        raise ToolError(f"event {id} already cites this source")
+    updated = base.model_copy(update={"sources": [*base.sources, *extra]})
+    _put_event(tctx, pos, updated)
+    return {"id": id, "sources": updated.sources}
+
+
+def _event_to_change(tctx: ToolContext, id: str) -> tuple[int | None, Event]:
+    """The event as it stands, with its position in the changeset (None if committed)."""
     cs = tctx.cs
     if id in cs.removed_events:
         raise ToolError(f"event {id} is being removed in this changeset")
@@ -294,16 +318,14 @@ def propose_event_update(tctx: ToolContext, id: str, changes_json: str) -> dict:
     base = cs.events[pos] if pos is not None else _committed_event(tctx, id)
     if base is None:
         raise ToolError(f"no such event {id!r}")
-    try:
-        updated = Event.model_validate({**base.model_dump(mode="json"), **changes})
-    except ValidationError as err:
-        raise ToolError("invalid event: " + _validation_message(err)) from err
-    _check_event(tctx, updated)
+    return pos, base
+
+
+def _put_event(tctx: ToolContext, pos: int | None, e: Event) -> None:
     if pos is None:
-        cs.events.append(updated)
+        tctx.cs.events.append(e)
     else:
-        cs.events[pos] = updated
-    return {"id": id}
+        tctx.cs.events[pos] = e
 
 
 def propose_event_removal(tctx: ToolContext, id: str) -> dict:
@@ -396,6 +418,12 @@ TOOL_SPECS: list[ToolSpec] = [
              "Change an event (pending or committed). changes_json is a JSON object with "
              "any of: " + ", ".join(EVENT_UPDATE_KEYS) + ".",
              _obj({"id": _STR, "changes_json": _STR})),
+    ToolSpec("propose_event_source",
+             "Cite the current source on an existing event (pending or committed), when "
+             "the source is another copy of something already recorded: a receipt for an "
+             "invoiced job, a photo of a scanned bill. Adds no event and changes nothing "
+             "else; existing sources are kept.",
+             _obj({"id": _STR})),
     ToolSpec("propose_event_removal",
              "Remove an event: drops a pending one, or marks a committed one for deletion.",
              _obj({"id": _STR})),
@@ -421,6 +449,7 @@ _TOOLS: dict[str, Callable[..., Any]] = {
     "propose_subject": propose_subject,
     "add_event": add_event,
     "propose_event_update": propose_event_update,
+    "propose_event_source": propose_event_source,
     "propose_event_removal": propose_event_removal,
     "propose_page_edit": propose_page_edit,
 }

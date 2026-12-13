@@ -3,7 +3,7 @@
     <input type="date" name="date" value="{{ r.vals.date }}" form="ev-{{ r.id }}" aria-label="Date"{% if r.errors.date %} aria-invalid="true"{% endif %}>
     {% if r.errors.date %}<small class="field-error">{{ r.errors.date }}</small>{% endif %}
   </td>
-  <td>{{ r.kind }}</td>
+  <td>{{ r.kind }}{% if r.change %}<br><small class="event-change">{{ r.change }}</small>{% endif %}</td>
   <td>
     <input name="summary" value="{{ r.vals.summary }}" form="ev-{{ r.id }}" aria-label="Summary"{% if r.errors.summary %} aria-invalid="true"{% endif %}>
     {% if r.errors.summary %}<small class="field-error">{{ r.errors.summary }}</small>{% endif %}
