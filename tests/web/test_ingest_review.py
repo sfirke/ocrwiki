@@ -833,8 +833,17 @@ def test_unreadable_file_offers_proceed(web, unreadable_item):
     assert "bad.png could not be read" in page
     assert f'action="/review/{unreadable_item}/proceed"' in page
     assert "Proceed without it" in page
-    assert f'action="/review/{unreadable_item}/retry"' not in page
+    assert f'action="/review/{unreadable_item}/retry"' in page  # unreadable files are re-read
     assert "Add to what happened" in page
+    assert "A file could not be read" not in page  # the generic marker is not repeated
+
+
+def test_unreadable_panel_shows_a_different_error(web, unreadable_item):
+    state_of(web).db.update_proposal(unreadable_item, error="The model is overloaded; retry")
+    page = web.get(f"/review/{unreadable_item}").text
+    assert "bad.png could not be read" in page
+    assert "The model is overloaded; retry" in page
+    assert f'action="/review/{unreadable_item}/retry"' in page
 
 
 def test_proceed_drops_the_file_appends_text_and_requeues(

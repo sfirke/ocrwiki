@@ -35,6 +35,7 @@
     {% for f in source.files if f.unreadable %}
     <p class="error">{{ f.name }} could not be read ({{ f.unreadable }})</p>
     {% endfor %}
+    {% if p.error and p.error != "A file could not be read" %}<p class="error">{{ p.error }}</p>{% endif %}
     <form method="post" action="/review/{{ p.id }}/proceed">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <label>Add to what happened (optional)
@@ -43,6 +44,10 @@
       <div class="actions">
         <button type="submit">Proceed without it</button>
       </div>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/retry">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Retry</button>
     </form>
     <form method="post" action="/review/{{ p.id }}/reject">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
