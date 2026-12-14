@@ -1,5 +1,35 @@
 /* ocrwiki: a careful mechanic's records. See docs/style.md. */
 
+/* Charter, bundled so pages look the same on every machine (fonts/LICENSE). */
+@font-face {
+  font-family: "ocrwiki Charter";
+  src: url("fonts/XCharter-Roman.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ocrwiki Charter";
+  src: url("fonts/XCharter-Italic.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ocrwiki Charter";
+  src: url("fonts/XCharter-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ocrwiki Charter";
+  src: url("fonts/XCharter-BoldItalic.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   --paper: #f7f3ea;
   --paper-white: #fffdf8;   /* the record: approved, filed */
@@ -9,7 +39,7 @@
   --rule: #b8c6b2;          /* ledger-book green */
   --stamp: #a8271d;         /* rubber stamp: attention only */
 
-  --serif: Charter, "Bitstream Charter", "Charis SIL", "Sitka Text", Cambria, Georgia, serif;
+  --serif: "ocrwiki Charter", Charter, "Bitstream Charter", "Charis SIL", "Sitka Text", Cambria, Georgia, serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono",
     Menlo, Consolas, monospace;
 
