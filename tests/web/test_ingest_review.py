@@ -8,6 +8,7 @@ import re
 import subprocess
 
 import pytest
+from helpers import PNG
 
 from ocrwiki.ai.provider import ModelUnavailable, reply_tools, tool_use
 from ocrwiki.jobs import run_pending_jobs
@@ -92,7 +93,7 @@ def data_dir(settings):
 
 def _upload(web, pdf_bytes, run_jobs, fake_provider, script) -> int:
     fake_provider.script += [FIELDS, *script]
-    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
                  data=csrf(web))
     assert r.status_code == 200, r.text
     pid = proposal_id_from(r)
@@ -117,12 +118,33 @@ def ready_proposal(web, pending_proposal) -> int:
 
 
 # -- ingest ---------------------------------------------------------------------------
-def test_ingest_page_has_upload_form_and_note(web):
+def test_ingest_page_has_one_form(web):
     page = web.get("/ingest").text
-    assert 'type="file"' in page and "multiple" in page
+    main = page[page.index("<main"):]  # the layout has its own logout form
+    assert main.count("<form") == 1 and 'name="text"' in page and 'name="files"' in page
+    assert "Batch label" not in page and "What happened" in page
+    assert 'type="file"' in page and "multiple" in page and "required" not in page
     assert 'accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,image/*"' in page
     assert "capture" not in page
-    assert "<textarea" in page and 'name="text"' in page
+
+
+def test_text_only_submission(web):
+    r = web.post("/ingest", data={"text": "Cleaned the gutters", **csrf(web)})
+    pid = proposal_id_from(r)
+    assert state_of(web).db.get_proposal(pid).title == "Cleaned the gutters"
+
+
+def test_files_and_text_submission(web, pdf_bytes):
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data={"text": "Second visit", **csrf(web)})
+    cs = cs_of(web, proposal_id_from(r))
+    assert len(cs.raw) == 1 and len(cs.notes) == 1
+
+
+def test_empty_submission(web):
+    r = web.post("/ingest", data={"text": "", **csrf(web)}, headers=hx(web))
+    assert "Add a file or write what happened" in r.text
+    assert "Ingest:" not in r.text and "<td>Ingest</td>" not in r.text
 
 
 def test_ingest_requires_login(client):
@@ -136,10 +158,11 @@ def test_upload_outcomes_rows(web, pdf_bytes):
         ("files", ("copy.pdf", pdf_bytes, "application/pdf")),
         ("files", ("doc.docx", b"PK\x03\x04 not a pdf", "application/octet-stream")),
     ]
-    r = web.post("/ingest/files", files=files, data=csrf(web))
+    r = web.post("/ingest", files=files, data=csrf(web))
     assert r.status_code == 200
-    assert "queued" in r.text and "duplicate" in r.text and "unsupported type" in r.text
-    assert len(state_of(web).db.list_jobs()) == 1
+    # one submission is one item: a bad file rejects all of it
+    assert "doc.docx: unsupported type" in r.text and "queued" not in r.text
+    assert state_of(web).db.list_jobs() == []
 
 
 def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
@@ -158,7 +181,7 @@ def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
 
     monkeypatch.setattr(ingest_routes, "_read_capped", spy)
     big = b"%PDF-" + b"x" * 1000
-    r = web.post("/ingest/files", files=[("files", ("big.pdf", big, "application/pdf"))],
+    r = web.post("/ingest", files=[("files", ("big.pdf", big, "application/pdf"))],
                  data=csrf(web))
     assert r.status_code == 200
     assert "larger than 50 MB" in r.text
@@ -166,16 +189,23 @@ def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
     assert state_of(web).db.list_jobs() == []
 
 
+def test_form_resets_itself_after_a_queued_submission(web):
+    page = web.get("/ingest").text
+    assert "data-clear-after-add" in page and '/static/ingest.js' in page
+    js = web.get("/static/ingest.js")
+    assert js.status_code == 200 and "outcome-queued" in js.text and "reset()" in js.text
+
+
 def test_upload_too_many_files(web, monkeypatch, pdf_bytes):
     import ocrwiki.web.routes.ingest as ingest_routes
 
-    monkeypatch.setattr(ingest_routes, "MAX_FILES_PER_UPLOAD", 2)
+    monkeypatch.setattr(ingest_routes, "MAX_ITEM_FILES", 2)
     files = [("files", (f"f{i}.pdf", pdf_bytes, "application/pdf")) for i in range(3)]
-    r = web.post("/ingest/files", files=files, data=csrf(web))
+    r = web.post("/ingest", files=files, data=csrf(web))
     assert r.status_code == 400
     assert "at most 2 files" in r.text
     # htmx swaps only 2xx answers, so an HTMX request gets the error with a 200
-    r = web.post("/ingest/files", files=files, headers=hx(web))
+    r = web.post("/ingest", files=files, headers=hx(web))
     assert r.status_code == 200
     assert "at most 2 files" in r.text and "<html" not in r.text
     assert state_of(web).db.list_jobs() == []
@@ -184,34 +214,35 @@ def test_upload_too_many_files(web, monkeypatch, pdf_bytes):
 def test_upload_total_size_cap(web, monkeypatch, pdf_bytes):
     import ocrwiki.web.routes.ingest as ingest_routes
 
-    monkeypatch.setattr(ingest_routes, "MAX_TOTAL_BYTES", len(pdf_bytes) + 10)
+    monkeypatch.setattr(ingest_routes, "MAX_ITEM_BYTES", len(pdf_bytes) + 10)
     files = [("files", ("a.pdf", pdf_bytes, "application/pdf")),
              ("files", ("b.pdf", pdf_bytes + b" ", "application/pdf"))]
-    r = web.post("/ingest/files", files=files, headers=hx(web))
-    assert r.status_code == 200 and "Upload at most 512 MB at a time" in r.text
+    r = web.post("/ingest", files=files, headers=hx(web))
+    assert r.status_code == 200 and "Upload at most" in r.text and "split the files" in r.text
     assert state_of(web).db.list_jobs() == []
 
 
 def test_upload_too_many_parts_for_the_form_parser(web):
     files = [("files", (f"f{i}.pdf", b"x", "application/pdf")) for i in range(1001)]
-    r = web.post("/ingest/files", files=files, headers=hx(web))
+    r = web.post("/ingest", files=files, headers=hx(web))
     assert r.status_code == 200
-    assert "The upload could not be read" in r.text and "upload at most 200 files" in r.text
-    r = web.post("/ingest/files", files=files, data=csrf(web))
-    assert r.status_code == 400 and "The upload could not be read" in r.text
+    assert "The submission could not be read" in r.text
+    assert "add at most 20 files at a time and keep the text shorter" in r.text
+    r = web.post("/ingest", files=files, data=csrf(web))
+    assert r.status_code == 400 and "The submission could not be read" in r.text
 
 
 def test_zero_byte_upload_row(web, pdf_bytes):
     files = [("files", ("empty.pdf", b"", "application/pdf")),
              ("files", ("inv.pdf", pdf_bytes, "application/pdf"))]
-    r = web.post("/ingest/files", files=files, headers=hx(web))
+    r = web.post("/ingest", files=files, headers=hx(web))
     assert r.status_code == 200
-    assert "empty.pdf" in r.text and "empty file" in r.text and "inv.pdf" in r.text
-    assert len(state_of(web).db.list_jobs()) == 1
+    assert "empty.pdf: empty file" in r.text
+    assert state_of(web).db.list_jobs() == []
 
 
 def test_upload_needs_csrf(web, pdf_bytes):
-    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))])
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))])
     assert r.status_code == 403
 
 
@@ -220,19 +251,19 @@ def test_note_queues_job(web):
     assert r.status_code == 200
     pid = proposal_id_from(r)
     [job] = state_of(web).db.list_jobs()
-    assert job.kind == "ingest_note" and job.proposal_id == pid
+    assert job.kind == "ingest_item" and job.proposal_id == pid
 
 
 def test_empty_note_rejected(web):
     r = web.post("/ingest/note", data={"text": "   ", **csrf(web)})
-    assert r.status_code == 200 and "empty note" in r.text
+    assert r.status_code == 200 and "Add a file or write what happened" in r.text
     assert state_of(web).db.list_jobs() == []
 
 
 # -- review list ----------------------------------------------------------------------
 def test_review_list_polls_only_while_working(web, pdf_bytes, run_jobs, fake_provider):
     fake_provider.script += [FIELDS, *agent_script()]
-    web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+    web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
              data=csrf(web))
     page = web.get("/review").text
     assert 'hx-trigger="every 2s"' in page and "inv.pdf" in page
@@ -243,7 +274,7 @@ def test_review_list_polls_only_while_working(web, pdf_bytes, run_jobs, fake_pro
 
 def test_failed_proposal_shows_error_and_retry(web, pdf_bytes, run_jobs, fake_provider):
     fake_provider.script += [FIELDS, ModelUnavailable("m-old")]
-    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
                  data=csrf(web))
     pid = proposal_id_from(r)
     run_jobs()
@@ -260,6 +291,16 @@ def test_failed_proposal_shows_error_and_retry(web, pdf_bytes, run_jobs, fake_pr
     assert state_of(web).db.get_proposal(pid).status == "ready"
 
 
+def test_requeue_uses_ingest_item(web, pdf_bytes, run_jobs, fake_provider):
+    fake_provider.script += [FIELDS, ModelUnavailable("m-old")]
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    pid = proposal_id_from(r)
+    run_jobs()
+    web.post(f"/review/{pid}/retry", data=csrf(web), follow_redirects=False)
+    assert [j.kind for j in state_of(web).db.list_jobs()] == ["ingest_item", "ingest_item"]
+
+
 def test_retry_only_failed(web, pending_proposal):
     r = web.post(f"/review/{pending_proposal}/retry", data=csrf(web), follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/review/{pending_proposal}"
@@ -270,7 +311,7 @@ def test_retry_only_failed(web, pending_proposal):
 
 # -- review + approve -----------------------------------------------------------------
 def test_upload_then_review_then_approve(web, pdf_bytes, run_jobs, fake_provider, data_dir):
-    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
                  data=csrf(web))
     fake_provider.script += [FIELDS, *agent_script()]
     pid = proposal_id_from(r)
@@ -506,6 +547,25 @@ def test_reject_removes_staged_file(web, ready_proposal, settings, data_dir):
     assert git_log_count(data_dir) == before
 
 
+def test_reject_deletes_staged_files_under_the_accept_lock(
+        web, ready_proposal, settings, monkeypatch):
+    import ocrwiki.web.routes.review as review_routes
+
+    held = []
+
+    class SpyLock:
+        def __enter__(self):
+            held.append(len(list(settings.staging_dir.iterdir())))
+
+        def __exit__(self, *exc):
+            held.append("released")
+
+    monkeypatch.setattr(review_routes, "_accept_lock", SpyLock())
+    web.post(f"/review/{ready_proposal}/reject", data=csrf(web), follow_redirects=False)
+    assert held == [1, "released"]  # the staged file was still there when the lock was taken
+    assert list(settings.staging_dir.iterdir()) == []
+
+
 def test_keep_document_only(web, pending_proposal, data_dir):
     before = git_log_count(data_dir)
     r = web.post(f"/review/{pending_proposal}/keep", data=csrf(web), follow_redirects=False)
@@ -554,7 +614,7 @@ def test_image_preview(web, run_jobs, fake_provider):
 
     buf = io.BytesIO()
     Image.new("RGB", (8, 8), "white").save(buf, "PNG")
-    r = web.post("/ingest/files", files=[("files", ("r.png", buf.getvalue(), "image/png"))],
+    r = web.post("/ingest", files=[("files", ("r.png", buf.getvalue(), "image/png"))],
                  data=csrf(web))
     pid = proposal_id_from(r)
     h = state_of(web).db.get_proposal(pid).source_ref.removeprefix("sha256:")
@@ -564,7 +624,7 @@ def test_image_preview(web, run_jobs, fake_provider):
 
 # -- fix round 1 ----------------------------------------------------------------------
 def test_actions_while_working(web, pdf_bytes, fake_provider, data_dir):
-    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+    r = web.post("/ingest", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
                  data=csrf(web))
     pid = proposal_id_from(r)  # no job has run: still working
     before = git_log_count(data_dir)
@@ -716,7 +776,7 @@ def test_rerun_a_stale_proposal(web, run_jobs, fake_provider, data_dir):
     assert p.status == "working" and p.error is None
     jobs = [j for j in state_of(web).db.list_jobs() if j.proposal_id == second]
     assert [j.status for j in jobs] == ["done", "queued"]
-    assert jobs[-1].kind == "ingest_note"
+    assert jobs[-1].kind == "ingest_item"
     fake_provider.script += [reply_tools(tool_use("finish", {"summary": "nothing to add"}))]
     assert run_jobs() == 1
     p = state_of(web).db.get_proposal(second)
@@ -731,12 +791,12 @@ def test_heic_source_is_a_link_not_an_img(web, pending_proposal):
     page = web.get(f"/review/{pending_proposal}").text
     raw = f"/files/staged/{cs.raw[0].hash}"
     assert f'<img src="{raw}"' not in page
-    assert f'<a href="{raw}">Open the uploaded HEIC</a>' in page
+    assert f'<a href="{raw}">Open inv.pdf</a>' in page
 
 
 def test_ingest_forms_offer_about_with_subject_names(web, ready_proposal):
     page = web.get("/ingest").text
-    assert page.count('name="about"') == 2 and 'list="subject-names"' in page
+    assert page.count('name="about"') == 1 and 'list="subject-names"' in page
     assert '<datalist id="subject-names">' in page and 'value="Furnace"' not in page
     r = web.post(f"/review/{ready_proposal}/approve", data=csrf(web))
     assert r.status_code == 200
@@ -744,7 +804,7 @@ def test_ingest_forms_offer_about_with_subject_names(web, ready_proposal):
 
 
 def test_upload_and_note_store_about_and_review_shows_it(web, pdf_bytes):
-    r = web.post("/ingest/files", data={"about": "Home", **csrf(web)},
+    r = web.post("/ingest", data={"about": "Home", **csrf(web)},
                  files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))])
     pid = proposal_id_from(r)
     cs = Changeset.model_validate_json(state_of(web).db.get_proposal(pid).changeset_json)
@@ -755,3 +815,131 @@ def test_upload_and_note_store_about_and_review_shows_it(web, pdf_bytes):
     cs = Changeset.model_validate_json(
         state_of(web).db.get_proposal(proposal_id_from(r)).changeset_json)
     assert cs.about == "Home"
+
+
+# -- items: every file and the unreadable-file decision ---------------------------------
+def _submit(web, files, text=""):
+    r = web.post("/ingest", files=[("files", (n, d, m)) for n, d, m in files],
+                 data={"text": text, **csrf(web)})
+    assert r.status_code == 200, r.text
+    return proposal_id_from(r)
+
+
+@pytest.fixture
+def unreadable_item(web, pdf_bytes, run_jobs, fake_provider) -> int:
+    """inv.pdf (readable) and bad.png (not) with a note: failed, waiting for a decision."""
+    fake_provider.script += [FIELDS]
+    pid = _submit(web, [("inv.pdf", pdf_bytes, "application/pdf"),
+                        ("bad.png", PNG, "image/png")], "Spring visit")
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    return pid
+
+
+def _queued(web):
+    return [j for j in state_of(web).db.list_jobs() if j.status == "queued"]
+
+
+def test_review_lists_every_file_and_the_note(web, pdf_bytes, run_jobs, fake_provider):
+    other = pdf_bytes + b"\n% second\n"
+    fake_provider.script += [FIELDS, FIELDS, *agent_script()]
+    pid = _submit(web, [("a.pdf", pdf_bytes, "application/pdf"),
+                        ("b.pdf", other, "application/pdf")], "Both came with the quote")
+    assert run_jobs() == 1
+    page = web.get(f"/review/{pid}").text
+    cs = cs_of(web, pid)
+    assert len(cs.raw) == 2
+    for r in cs.raw:
+        assert f'href="/files/staged/{r.hash}"' in page
+    assert "a.pdf" in page and "b.pdf" in page
+    assert "Your note" in page and "Both came with the quote" in page
+
+
+def test_unreadable_file_offers_proceed(web, unreadable_item):
+    page = web.get(f"/review/{unreadable_item}").text
+    assert "bad.png could not be read" in page
+    assert f'action="/review/{unreadable_item}/proceed"' in page
+    assert "Proceed without it" in page
+    assert f'action="/review/{unreadable_item}/retry"' in page  # unreadable files are re-read
+    assert "Add to what happened" in page
+    assert "A file could not be read" not in page  # the generic marker is not repeated
+
+
+def test_unreadable_panel_shows_a_different_error(web, unreadable_item):
+    state_of(web).db.update_proposal(unreadable_item, error="The model is overloaded; retry")
+    page = web.get(f"/review/{unreadable_item}").text
+    assert "bad.png could not be read" in page
+    assert "The model is overloaded; retry" in page
+    assert f'action="/review/{unreadable_item}/retry"' in page
+
+
+def test_proceed_drops_the_file_appends_text_and_requeues(
+        web, unreadable_item, run_jobs, fake_provider):
+    cs = cs_of(web, unreadable_item)
+    bad = next(r for r in cs.raw if r.name == "bad.png")
+    staged = state_of(web).settings.staging_dir / bad.staged_name
+    assert staged.exists()
+    r = web.post(f"/review/{unreadable_item}/proceed",
+                 data={"text": "It was the parts list", **csrf(web)}, follow_redirects=False)
+    assert r.status_code == 303
+    cs = cs_of(web, unreadable_item)
+    assert [x.name for x in cs.raw] == ["inv.pdf"]
+    assert cs.unreadable == []
+    assert not staged.exists()
+    assert cs.notes[0].text == "Spring visit\n\nIt was the parts list"
+    p = state_of(web).db.get_proposal(unreadable_item)
+    assert p.status == "working" and p.error is None
+    assert [(j.kind, j.payload, j.proposal_id) for j in _queued(web)] == [
+        ("ingest_item", {}, unreadable_item)]
+    fake_provider.script += agent_script()
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(unreadable_item).status == "ready"
+
+
+def test_proceed_with_nothing_left_is_refused(web, run_jobs):
+    pid = _submit(web, [("bad.png", PNG, "image/png")])
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    r = web.post(f"/review/{pid}/proceed", data={"text": "  ", **csrf(web)})
+    assert r.status_code == 409
+    assert "Write what happened first" in r.text
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    assert cs_of(web, pid).raw
+    r = web.post(f"/review/{pid}/proceed",
+                 data={"text": "Receipt for 2 bags of mulch", **csrf(web)},
+                 follow_redirects=False)
+    assert r.status_code == 303
+    p = state_of(web).db.get_proposal(pid)
+    cs = cs_of(web, pid)
+    assert cs.raw == [] and cs.notes[0].text == "Receipt for 2 bags of mulch"
+    assert p.source_ref == cs.notes[0].ref
+
+
+def test_proceed_text_over_the_cap_is_refused(web, unreadable_item, monkeypatch):
+    import ocrwiki.ingest as ingest_mod
+
+    monkeypatch.setattr(ingest_mod, "MAX_UPLOAD_BYTES", 20)
+    r = web.post(f"/review/{unreadable_item}/proceed",
+                 data={"text": "z" * 30, **csrf(web)})
+    assert r.status_code == 409 and "What happened is longer than 50 MB" in r.text
+    assert state_of(web).db.get_proposal(unreadable_item).status == "failed"
+    assert cs_of(web, unreadable_item).notes[0].text == "Spring visit"
+
+
+def test_proceed_twice(web, unreadable_item):
+    first = web.post(f"/review/{unreadable_item}/proceed",
+                     data={"text": "", **csrf(web)}, follow_redirects=False)
+    assert first.status_code == 303
+    second = web.post(f"/review/{unreadable_item}/proceed",
+                      data={"text": "", **csrf(web)}, follow_redirects=False)
+    assert second.status_code == 303  # a plain post goes back to the proposal
+    assert len(_queued(web)) == 1
+    assert cs_of(web, unreadable_item).notes[0].text == "Spring visit"
+
+
+def test_retry_with_nothing_to_file_says_so(web, pdf_bytes):
+    pid = _submit(web, [("inv.pdf", pdf_bytes, "application/pdf")])
+    state_of(web).db.update_proposal(pid, status="failed", changeset_json="{}")
+    r = web.post(f"/review/{pid}/retry", data=csrf(web))
+    assert r.status_code == 409
+    assert "Nothing to file" in r.text

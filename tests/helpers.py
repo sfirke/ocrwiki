@@ -1,3 +1,4 @@
+import hashlib
 from datetime import date
 
 from ocrwiki.core.model import Event, new_ulid
@@ -44,3 +45,10 @@ def garden_ctx(root, packs):
     index = Index(settings.index_db_path)
     index.rebuild(root, packs)
     return RepoContext(repo=GitRepo(root), settings=settings, packs=packs, index=index), e
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32  # not a decodable image
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()

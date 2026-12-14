@@ -1,16 +1,18 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if rows %}
 <table class="results">
-  <thead><tr><th>File</th><th>Result</th><th></th></tr></thead>
+  <thead><tr><th>Item</th><th>Result</th><th></th></tr></thead>
   <tbody>
-  {% for row in rows %}
-    <tr class="outcome-{{ row.o.status }}">
-      <td>{{ row.o.filename }}</td>
-      <td>{{ row.o.status }}{% if row.o.message != row.o.status %}: {{ row.o.message }}{% endif %}</td>
-      <td>
-        {% if row.o.proposal_id is not none %}<a href="/review/{{ row.o.proposal_id }}">Review</a>{% endif %}
-        {% if row.batch_id is not none %} · <a href="/review?batch={{ row.batch_id }}">Batch</a>{% endif %}
-      </td>
+  {% for o in rows %}
+    <tr class="outcome-{{ o.status }}">
+      {% if o.status == "rejected" %}
+      <td>Submission</td>
+      <td>{{ o.message }}</td>
+      {% else %}
+      <td>{{ o.filename }}</td>
+      <td>{{ o.status }}{% if o.message != o.status %}: {{ o.message }}{% endif %}</td>
+      {% endif %}
+      <td>{% if o.proposal_id is not none %}<a href="/review/{{ o.proposal_id }}">Review</a>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>

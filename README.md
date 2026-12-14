@@ -42,7 +42,7 @@ wiki.example.com {
 ```
 
 - Set a request body limit at the proxy. Multipart uploads are spooled to disk
-  before the app's own 512 MB cap is applied.
+  before the app's own cap of 200 MB per submission is applied.
 - uvicorn only trusts `X-Forwarded-*` headers from `127.0.0.1` by default. If
   the proxy reaches the container from another address (for instance over a
   docker network), set `FORWARDED_ALLOW_IPS` to its IP or subnet; otherwise

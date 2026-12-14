@@ -171,6 +171,22 @@ def test_commit_message_lists_sources(ctx, staged_pdf):
     assert (ctx.root / f"raw/notes/{note.id}.md").read_text() == note.text
 
 
+def test_item_with_two_files_and_a_note_commits_all_three(ctx, staged_pdf):
+    second = stage(ctx, PDF + b"\n% second\n", "upload-2.pdf")
+    note = NoteFile(id=new_ulid(), text="Both came with the quote.\n")
+    sources = [staged_pdf.ref, second.ref, note.ref]
+    change = cs(staged_pdf, raw=[staged_pdf.raw, second.raw], notes=[note],
+                extracted=[extracted(staged_pdf), extracted(second)],
+                events=[oil_change(staged_pdf, sources=sources)])
+    approve(ctx, change, AUTHOR, "Ingest: Midas quote")
+    for staged in (staged_pdf, second):
+        assert (ctx.root / f"raw/{staged.hash}.pdf").is_file()
+        assert not staged.path.exists()
+        assert f"Source: sha256:{staged.hash}" in run_git(ctx.root, "log", "-1", "--format=%B")
+    assert (ctx.root / f"raw/notes/{note.id}.md").read_text() == note.text
+    assert not ctx.repo.is_dirty()
+
+
 def test_raw_is_committed_through_lfs(ctx, staged_pdf):
     res = approve(ctx, cs(staged_pdf), AUTHOR, "Ingest: test")
     blob = run_git(ctx.root, "show", f"{res.sha}:raw/{staged_pdf.hash}.pdf")
