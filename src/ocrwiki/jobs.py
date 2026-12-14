@@ -129,7 +129,7 @@ def _ingest(run: JobRun) -> None:
             run.save(changeset_json=cs.model_dump_json())
     run.phase = "write"
     tctx = ToolContext(ctx=app.ctx, cs=_base_changeset(cs), source_refs=[raw.ref])
-    outcome = run_propose(run.provider, app.settings, tctx, extracted, None, run.usage_cb)
+    outcome = run_propose(run.provider, app.settings, tctx, [extracted], None, run.usage_cb)
     _save_outcome(run, tctx.cs, outcome)
 
 
@@ -141,7 +141,7 @@ def _ingest_note(run: JobRun) -> None:
         raise JobError(f"the proposal has no note {note_id}")
     run.phase = "write"
     tctx = ToolContext(ctx=run.app.ctx, cs=_base_changeset(cs), source_refs=[note.ref])
-    outcome = run_propose(run.provider, run.app.settings, tctx, None, note, run.usage_cb)
+    outcome = run_propose(run.provider, run.app.settings, tctx, [], note, run.usage_cb)
     _save_outcome(run, tctx.cs, outcome)
 
 
