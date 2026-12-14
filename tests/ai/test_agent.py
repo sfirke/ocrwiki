@@ -340,3 +340,13 @@ def test_no_about_hint_no_line(ctx, settings, tctx):
     fake = FakeProvider([reply_text("ok")])
     run_propose(fake, settings, tctx, [EXTRACTED], None, noop)
     assert "uploader" not in fake.calls[0]["messages"][0].content[0].text.lower()
+
+
+def test_finish_title_reaches_the_outcome(ctx, settings, tctx):
+    p = FakeProvider([reply_tools(tool_use("finish", {"summary": "s", "title": "Gutters"}))])
+    assert run_propose(p, settings, tctx, [EXTRACTED], None, noop).title == "Gutters"
+
+
+def test_finish_without_title(ctx, settings, tctx):
+    assert run_propose(FakeProvider([finish()]), settings, tctx, [EXTRACTED], None,
+                       noop).title is None

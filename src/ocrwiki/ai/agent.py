@@ -36,6 +36,7 @@ class AgentOutcome:
     summary: str
     messages: list[Msg]
     check_errors: list[CheckError] = field(default_factory=list)
+    title: str | None = None
 
 
 INSTRUCTIONS = f"""\
@@ -75,7 +76,8 @@ person reviews and approves it, and your tools only change that changeset.
   events. Don't restate ledger facts (dates, amounts, quantities) in the prose; write
   what the ledger can't say.
 - When the changeset is complete, call finish with a one or two sentence summary for
-  the reviewer. If the checks report problems, fix them and call finish again.
+  the reviewer and a short, specific title for the occurrence. If the checks report
+  problems, fix them and call finish again.
 """
 
 
@@ -219,16 +221,18 @@ def _loop(provider: Provider, settings: Settings, tctx: ToolContext, messages: l
                 continue
             finish_seen = True
             summary = u.input.get("summary") if isinstance(u.input, dict) else None
+            title = u.input.get("title") if isinstance(u.input, dict) else None
+            title = title if isinstance(title, str) else None
             errors = checks()
             if not errors:
                 out[u.id] = ToolResult(u.id, "ok: the changeset passed the checks")
-                done = AgentOutcome(str(summary or ""), messages, [])
+                done = AgentOutcome(str(summary or ""), messages, [], title)
             elif failed_rounds < MAX_CHECK_ROUNDS:
                 failed_rounds += 1
                 out[u.id] = ToolResult(u.id, _format_errors(errors), True)
             else:
                 out[u.id] = ToolResult(u.id, _format_errors(errors), True)
-                done = AgentOutcome(str(summary or ""), messages, errors)
+                done = AgentOutcome(str(summary or ""), messages, errors, title)
         messages.append(Msg("user", [out[u.id] for u in uses]))
         if done is not None:
             return done
