@@ -126,7 +126,9 @@ def test_format_money():
     assert format_money(1200, "USD") == "$12.00"
     assert format_money(1200, "EUR") == "12.00 EUR"
     assert format_money(-5, "USD") == "-$0.05"
-    assert format_money(123456789, "USD") == "$1234567.89"
+    assert format_money(123456789, "USD") == "$1,234,567.89"
+    assert format_money(124000, "EUR") == "1,240.00 EUR"
+    assert format_money(-100000, "USD") == "-$1,000.00"
 
 
 def test_summary_cannot_inject_markers(builtin_packs):

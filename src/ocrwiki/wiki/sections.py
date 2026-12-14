@@ -40,10 +40,11 @@ def section_unchanged(old_page: str, new_page: str) -> bool:
 
 
 def format_money(cents: int, currency: str) -> str:
-    """The one money formatter: ``$12.00`` for USD, else ``12.00 EUR``."""
+    """The one money formatter: ``$1,240.00`` for USD, else ``1,240.00 EUR``. CSV export
+    writes bare numbers instead, for spreadsheets."""
     sign = "-" if cents < 0 else ""
     q, r = divmod(abs(cents), 100)
-    number = f"{q}.{r:02d}"
+    number = f"{q:,}.{r:02d}"
     return f"{sign}${number}" if currency == "USD" else f"{sign}{number} {currency}"
 
 

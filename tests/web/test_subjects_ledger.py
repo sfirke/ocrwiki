@@ -140,6 +140,11 @@ def test_subject_page_links_rewritten(client_with_data):
     assert "seed &lt;b&gt;data&lt;/b&gt;" in r.text  # git output is escaped
 
 
+def test_subject_events_show_kind_labels(client_with_data):
+    html = client_with_data.get("/subjects/furnace").text
+    assert "<td>Service</td>" in html and "home.service" not in html
+
+
 def test_subject_unknown_is_404(client_with_data):
     assert client_with_data.get("/subjects/nope").status_code == 404
 
