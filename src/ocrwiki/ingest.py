@@ -33,6 +33,7 @@ UNSUPPORTED = "unsupported type (PDF, JPEG, PNG, HEIC or WebP)"
 # one upload at a time per process: the duplicate check and the proposal it leads to
 # must not interleave with another upload of the same file
 _accept_lock = threading.Lock()
+_TEXT_TOO_LONG = f"What happened is longer than {MAX_UPLOAD_BYTES // 2**20} MB"
 
 OPEN_STATUSES = ("working", "ready", "failed")
 
@@ -55,9 +56,6 @@ def _one_line(text: str, fallback: str) -> str:
 def clean_line(text: str | None) -> str | None:
     """``text`` on one line, whitespace collapsed and capped; None when blank."""
     return _one_line(" ".join((text or "").split()), "") or None
-
-
-clean_about = clean_line
 
 
 def clean_title(name: str) -> str:
@@ -102,6 +100,8 @@ def accept_item(
     text = text.strip()
     if not files and not text:
         return _reject("Add a file or write what happened")
+    if len(text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+        return _reject(_TEXT_TOO_LONG)
     if len(files) > MAX_ITEM_FILES:
         return _reject(f"At most {MAX_ITEM_FILES} files in one item")
     if sum(len(d) for _, d in files) + len(text.encode("utf-8")) > MAX_ITEM_BYTES:
@@ -191,6 +191,8 @@ def proceed_item(app: AppState, pid: int, text: str) -> str | None:
                 notes = [NoteFile(id=new_ulid(), text=text)]
         if not raw and not notes:
             return "Write what happened first"
+        if sum(len(n.text.encode("utf-8")) for n in notes) > MAX_UPLOAD_BYTES:
+            return _TEXT_TOO_LONG
         cs = cs.model_copy(update={"raw": raw, "notes": notes, "unreadable": []})
         source_ref = raw[0].ref if raw else notes[0].ref
         with app.db.transaction():

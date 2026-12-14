@@ -71,8 +71,8 @@ class _UploadRoute(APIRoute):
             except StarletteHTTPException as exc:
                 if exc.status_code != 400 or request.method != "POST":
                     raise
-                error = (f"The upload could not be read ({exc.detail}); upload at most "
-                         f"{MAX_ITEM_FILES} files at a time")
+                error = (f"The submission could not be read ({exc.detail}); add at most "
+                         f"{MAX_ITEM_FILES} files at a time and keep the text shorter")
                 return await asyncio.to_thread(_results, request, [], error, 400)
 
         return handle

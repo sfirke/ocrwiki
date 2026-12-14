@@ -133,6 +133,16 @@ def test_item_total_size_limit(app, monkeypatch, pdf_bytes):
     assert o.status == "rejected" and "MB" in o.message and app.db.list_proposals() == []
 
 
+def test_text_longer_than_the_note_cap_is_rejected(app, monkeypatch):
+    import ocrwiki.ingest as ingest_mod
+
+    monkeypatch.setattr(ingest_mod, "MAX_UPLOAD_BYTES", 10)
+    o = accept_item(app, [], "x" * 11)
+    assert o.status == "rejected" and o.message == "What happened is longer than 50 MB"
+    assert app.db.list_proposals() == []
+    assert accept_item(app, [], "x" * 10).status == "queued"
+
+
 def test_staging_error_rejects_the_item_and_cleans_up(app, pdf_bytes, monkeypatch):
     import ocrwiki.ingest as ingest_mod
 

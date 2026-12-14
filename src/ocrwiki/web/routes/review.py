@@ -28,7 +28,7 @@ from ocrwiki.appdb import Proposal, User
 from ocrwiki.core.model import Event, event_path, load_event
 from ocrwiki.core.registry import Registry
 from ocrwiki.datarepo.git import GitError, redact
-from ocrwiki.ingest import proceed_item
+from ocrwiki.ingest import _accept_lock, proceed_item
 from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
 from ocrwiki.proposals.apply import (
     ApplyError,
@@ -640,11 +640,15 @@ def reject_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
         # closed first: a failed delete leaves a stray file, never a live proposal
         # whose upload is gone
         state.db.update_proposal(pid, status="rejected")
-        for r in _changeset(p).raw:
-            try:
-                (state.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
-            except OSError:
-                log.warning("could not delete staged file %s", r.staged_name, exc_info=True)
+        # the accept lock (after the proposal's, as in proceed_item) keeps a concurrent
+        # upload of the same bytes from losing the staged copy it just wrote
+        with _accept_lock:
+            for r in _changeset(p).raw:
+                try:
+                    (state.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
+                except OSError:
+                    log.warning("could not delete staged file %s", r.staged_name,
+                                exc_info=True)
     return redirect(request, "/review")
 
 

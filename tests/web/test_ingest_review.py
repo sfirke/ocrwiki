@@ -189,6 +189,13 @@ def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
     assert state_of(web).db.list_jobs() == []
 
 
+def test_form_resets_itself_after_a_queued_submission(web):
+    page = web.get("/ingest").text
+    assert "data-clear-after-add" in page and '/static/ingest.js' in page
+    js = web.get("/static/ingest.js")
+    assert js.status_code == 200 and "outcome-queued" in js.text and "reset()" in js.text
+
+
 def test_upload_too_many_files(web, monkeypatch, pdf_bytes):
     import ocrwiki.web.routes.ingest as ingest_routes
 
@@ -219,9 +226,10 @@ def test_upload_too_many_parts_for_the_form_parser(web):
     files = [("files", (f"f{i}.pdf", b"x", "application/pdf")) for i in range(1001)]
     r = web.post("/ingest", files=files, headers=hx(web))
     assert r.status_code == 200
-    assert "The upload could not be read" in r.text and "upload at most 20 files" in r.text
+    assert "The submission could not be read" in r.text
+    assert "add at most 20 files at a time and keep the text shorter" in r.text
     r = web.post("/ingest", files=files, data=csrf(web))
-    assert r.status_code == 400 and "The upload could not be read" in r.text
+    assert r.status_code == 400 and "The submission could not be read" in r.text
 
 
 def test_zero_byte_upload_row(web, pdf_bytes):
@@ -537,6 +545,25 @@ def test_reject_removes_staged_file(web, ready_proposal, settings, data_dir):
     assert not staged[0].exists()
     assert state_of(web).db.get_proposal(ready_proposal).status == "rejected"
     assert git_log_count(data_dir) == before
+
+
+def test_reject_deletes_staged_files_under_the_accept_lock(
+        web, ready_proposal, settings, monkeypatch):
+    import ocrwiki.web.routes.review as review_routes
+
+    held = []
+
+    class SpyLock:
+        def __enter__(self):
+            held.append(len(list(settings.staging_dir.iterdir())))
+
+        def __exit__(self, *exc):
+            held.append("released")
+
+    monkeypatch.setattr(review_routes, "_accept_lock", SpyLock())
+    web.post(f"/review/{ready_proposal}/reject", data=csrf(web), follow_redirects=False)
+    assert held == [1, "released"]  # the staged file was still there when the lock was taken
+    assert list(settings.staging_dir.iterdir()) == []
 
 
 def test_keep_document_only(web, pending_proposal, data_dir):
@@ -886,6 +913,17 @@ def test_proceed_with_nothing_left_is_refused(web, run_jobs):
     cs = cs_of(web, pid)
     assert cs.raw == [] and cs.notes[0].text == "Receipt for 2 bags of mulch"
     assert p.source_ref == cs.notes[0].ref
+
+
+def test_proceed_text_over_the_cap_is_refused(web, unreadable_item, monkeypatch):
+    import ocrwiki.ingest as ingest_mod
+
+    monkeypatch.setattr(ingest_mod, "MAX_UPLOAD_BYTES", 20)
+    r = web.post(f"/review/{unreadable_item}/proceed",
+                 data={"text": "z" * 30, **csrf(web)})
+    assert r.status_code == 409 and "What happened is longer than 50 MB" in r.text
+    assert state_of(web).db.get_proposal(unreadable_item).status == "failed"
+    assert cs_of(web, unreadable_item).notes[0].text == "Spring visit"
 
 
 def test_proceed_twice(web, unreadable_item):
