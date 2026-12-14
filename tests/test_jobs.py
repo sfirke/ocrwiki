@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 
 import pytest
+from helpers import PNG, sha
 
 from ocrwiki.ai.provider import (
     ModelUnavailable,
@@ -328,3 +329,53 @@ def test_about_survives_the_job_and_reaches_the_agent(app, fake_provider, pdf_by
     assert cs_of(app, pid).about == "Kitchen bed"
     chat = next(c for c in fake_provider.calls if c["method"] == "chat")
     assert "Kitchen bed" in chat["messages"][0].content[0].text
+
+
+def test_item_with_two_files_and_note_runs_once(app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("b.pdf", pdf_bytes + b"%x")], "Igniter")
+    fake_provider.script += [FIELDS, FIELDS, *agent_script()]
+    assert run_pending_jobs(app) == 1
+    p = app.db.get_proposal(o.proposal_id)
+    cs = cs_of(app, o.proposal_id)
+    assert p.status == "ready" and len(cs.extracted) == 2
+    assert cs.events[0].sources == [*(r.ref for r in cs.raw), cs.notes[0].ref]
+
+
+def test_agent_title_replaces_placeholder(app, fake_provider, pdf_bytes):
+    fake_provider.script += [FIELDS, reply_tools(tool_use("finish", {
+        "summary": "s", "title": "  Carrot seeds\nbought  "}))]
+    pid = upload(app, pdf_bytes)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).title == "Carrot seeds bought"
+
+
+@pytest.mark.parametrize("title", [None, "   "])
+def test_blank_title_keeps_placeholder(app, fake_provider, pdf_bytes, title):
+    finish = {"summary": "s"} if title is None else {"summary": "s", "title": title}
+    fake_provider.script += [FIELDS, reply_tools(tool_use("finish", finish))]
+    pid = upload(app, pdf_bytes)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).title == "receipt.pdf"
+
+
+def test_unreadable_file_stops_before_the_agent(app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("bad.png", PNG)], "")
+    fake_provider.script += [FIELDS]  # only the PDF's extraction; no agent turns
+    run_pending_jobs(app)
+    p = app.db.get_proposal(o.proposal_id)
+    cs = cs_of(app, o.proposal_id)
+    assert p.status == "failed" and p.error == "A file could not be read"
+    assert [u.hash for u in cs.unreadable] == [sha(PNG)] and len(cs.extracted) == 1
+    assert fake_provider.script == []  # no write-model call was made
+
+
+def test_legacy_ingest_job_still_runs(app, fake_provider, pdf_bytes):
+    pid = upload(app, pdf_bytes)
+    fake_provider.script += [FIELDS, *agent_script()]
+    assert run_pending_jobs(app) == 1
+    # a job queued by the old version, with its old payload, on the same proposal
+    app.db.update_proposal(pid, status="working")
+    app.db.enqueue_job("ingest", {"hash": sha(pdf_bytes), "ext": "pdf"}, pid)
+    fake_provider.script += agent_script()  # extraction is reused, not redone
+    assert run_pending_jobs(app) == 1
+    assert app.db.get_proposal(pid).status == "ready"

@@ -1,15 +1,9 @@
-import hashlib
 
 import pytest
+from helpers import PNG, sha
 
 from ocrwiki.ingest import MAX_UPLOAD_BYTES, accept_item
 from ocrwiki.proposals.changeset import Changeset
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def test_document_only_item(app, pdf_bytes):

@@ -261,6 +261,16 @@ def test_failed_proposal_shows_error_and_retry(web, pdf_bytes, run_jobs, fake_pr
     assert state_of(web).db.get_proposal(pid).status == "ready"
 
 
+def test_requeue_uses_ingest_item(web, pdf_bytes, run_jobs, fake_provider):
+    fake_provider.script += [FIELDS, ModelUnavailable("m-old")]
+    r = web.post("/ingest/files", files=[("files", ("inv.pdf", pdf_bytes, "application/pdf"))],
+                 data=csrf(web))
+    pid = proposal_id_from(r)
+    run_jobs()
+    web.post(f"/review/{pid}/retry", data=csrf(web), follow_redirects=False)
+    assert [j.kind for j in state_of(web).db.list_jobs()] == ["ingest_item", "ingest_item"]
+
+
 def test_retry_only_failed(web, pending_proposal):
     r = web.post(f"/review/{pending_proposal}/retry", data=csrf(web), follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/review/{pending_proposal}"
@@ -717,7 +727,7 @@ def test_rerun_a_stale_proposal(web, run_jobs, fake_provider, data_dir):
     assert p.status == "working" and p.error is None
     jobs = [j for j in state_of(web).db.list_jobs() if j.proposal_id == second]
     assert [j.status for j in jobs] == ["done", "queued"]
-    assert jobs[-1].kind == "ingest_note"
+    assert jobs[-1].kind == "ingest_item"
     fake_provider.script += [reply_tools(tool_use("finish", {"summary": "nothing to add"}))]
     assert run_jobs() == 1
     p = state_of(web).db.get_proposal(second)

@@ -646,16 +646,12 @@ def _requeue(request: Request, state: AppState, p: Proposal) -> Response:
     """Run the proposal's job again: it starts over from the source (documents,
     notes and extraction), dropping the earlier proposal."""
     cs = _changeset(p)
-    if cs.raw:
-        kind, payload = "ingest", {"hash": cs.raw[0].hash, "ext": cs.raw[0].ext}
-    elif cs.notes:
-        kind, payload = "ingest_note", {"note_id": cs.notes[0].id}
-    else:
+    if not cs.raw and not cs.notes:
         return _review_page(request, state, p, status_code=409,
                             action_error="This proposal has no document to retry")
     with state.db.transaction():
         state.db.update_proposal(p.id, status="working", error=None)
-        state.db.enqueue_job(kind, payload, p.id, p.batch_id)
+        state.db.enqueue_job("ingest_item", {}, p.id, p.batch_id)
     return redirect(request, "/review")
 
 
