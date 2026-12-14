@@ -124,10 +124,12 @@ Add to the wiki
   rejects the whole submission**, naming the file; nothing is staged.
 - Duplicates: a file already committed or in an open proposal rejects the
   submission with where it is ("already uploaded: raw/… / proposal 12"), and the
-  message suggests the alternatives: reply on that proposal's Review, or submit
-  text only describing it (the agent can find the event and cite the new note on
-  it). The same file twice in one submission is kept once. If the open proposal
-  is a failed one, the message says to reject it first, then submit again.
+  message suggests the alternatives. For a committed file: submit text only
+  describing it (the agent can find the event and cite the new note on it). For
+  a file in an open proposal (working, ready or failed): reject that proposal,
+  then submit again with the text. (Replying on Review, revise by chat, is not
+  built yet, so it is not offered.) The same file twice in one submission is
+  kept once.
 - Duplicate lookup across every file of an open item (my call, given the frozen
   schema): `proposals.source_ref` holds the item's first raw ref (or its note ref
   when it has no files), and the duplicate check also scans the `raw` lists in
@@ -223,8 +225,9 @@ or more about it (an explanation or correction from the owner)".
 `finish` takes a new optional `title`: a short, specific description of the
 occurrence for the Review list and the commit (e.g. "Furnace igniter replaced,
 Bob's Heating second visit"), at most 200 characters, cleaned like titles today.
-When the agent gives one, it replaces the placeholder title; a revise run (a
-Review reply) may update it again. With no usable title the placeholder stays.
+When the agent gives one, it replaces the placeholder title. With no usable title
+the placeholder stays. (When revise by chat is built, its finish updates the title
+the same way.)
 The instructions ask for a title on every finish.
 
 ### Review
@@ -256,7 +259,8 @@ The instructions ask for a title on every finish.
   - The "add to what happened" box is my call: when the bad file held most of the
     content, it lets the owner say what it showed at the moment of deciding.
 - Nothing else changes: events, subjects and page edits are reviewed as now.
-  Replying on Review still revises the same run with all sources.
+  Revise by chat is not built yet; when it is, it revises the same run with all
+  of the item's sources.
 
 ### Docs
 
