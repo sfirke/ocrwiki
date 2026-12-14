@@ -29,6 +29,8 @@ class RawFile(BaseModel):
     ext: str = Field(pattern=r"^[a-z0-9]+$")
     # a plain file name in the staging dir: no '/' or '\', not '.', '..' or hidden
     staged_name: str = Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+    # the uploaded file name, as cleaned by ``clean_title``
+    name: str | None = None
 
     @property
     def path(self) -> str:
@@ -37,6 +39,11 @@ class RawFile(BaseModel):
     @property
     def ref(self) -> str:
         return f"sha256:{self.hash}"
+
+
+class UnreadableFile(BaseModel):
+    hash: str = Field(pattern=_HASH)
+    reason: str
 
 
 class NoteFile(BaseModel):
@@ -145,6 +152,7 @@ class Changeset(BaseModel):
     raw: list[RawFile] = []
     notes: list[NoteFile] = []
     extracted: list[Extracted] = []
+    unreadable: list[UnreadableFile] = []
     new_subjects: list[NewSubject] = []
     events: list[Event] = []  # new events, or updates to committed ones (same id)
     page_edits: list[PageEdit] = []
