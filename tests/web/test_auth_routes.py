@@ -304,8 +304,8 @@ def test_static_assets_served(client):
     assert js.text.startswith("/* htmx 2.0.")
     assert client.get("/static/app.css").status_code == 200
     assert client.get("/static/review.css").status_code == 200
-    font = client.get("/static/fonts/XCharter-Roman.otf")
-    assert font.status_code == 200 and font.content[:4] == b"OTTO"
+    font = client.get("/static/fonts/XCharter-Roman.woff2")
+    assert font.status_code == 200 and font.content[:4] == b"wOF2"
 
 
 def test_healthz(client):

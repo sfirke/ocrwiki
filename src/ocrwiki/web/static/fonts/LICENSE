@@ -1,5 +1,6 @@
-XCharter 1.26 (https://ctan.org/pkg/xcharter), the OpenType files of the four
-roman, italic, bold and bold italic styles, unmodified. XCharter is an
+XCharter 1.26 (https://ctan.org/pkg/xcharter): the roman, italic, bold and bold
+italic styles, subset to Latin characters and converted to WOFF2 with
+fonttools' pyftsubset; the outlines are unchanged. XCharter is an
 extension of Bitstream Charter, licensed as a Free font under the same terms
 as the original from Bitstream, reproduced here as that license requires:
 
