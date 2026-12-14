@@ -162,6 +162,28 @@ def test_retry_after_agent_failure_reuses_extraction(app, fake_provider, pdf_byt
     assert len(cs_of(app, pid).extracted) == 1
 
 
+def test_retry_after_a_later_files_extraction_error_keeps_the_earlier_one(
+        app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("b.pdf", pdf_bytes + b"%x")], "")
+    pid = o.proposal_id
+    fake_provider.script += [FIELDS, ProviderError("overloaded", retryable=True)]
+    run_pending_jobs(app)
+    p = app.db.get_proposal(pid)
+    assert p.status == "failed" and "overloaded" in p.error
+    assert len(cs_of(app, pid).extracted) == 1  # file 1 is saved
+
+    fake_provider.calls.clear()
+    fake_provider.script += [FIELDS, *agent_script()]  # one extraction reply, then the agent
+    app.db.update_proposal(pid, status="working", error=None)
+    app.db.enqueue_job("ingest_item", {}, pid)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).status == "ready"
+    assert fake_provider.script == []  # file 1 was not extracted again
+    assert [c["method"] for c in fake_provider.calls].count("chat") == 2
+    assert len(fake_provider.calls) == 3  # file 2's extraction and two agent turns
+    assert len(cs_of(app, pid).extracted) == 2
+
+
 @pytest.mark.parametrize("exc,text", [
     (ProviderRefused("the model refused"), "the model refused"),
     (ProviderError("bad request"), "bad request"),
