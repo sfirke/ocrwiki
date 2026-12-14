@@ -261,7 +261,8 @@ def test_home_has_nav(client_logged_in):
     for label in ("Ingest", "Review", "Subjects", "Ledger", "Log out"):
         assert label in html
     assert 'src="/static/htmx.min.js"' in html
-    assert 'href="/static/pico.classless.min.css"' in html
+    assert 'href="/static/app.css"' in html
+    assert "pico" not in html
 
 
 def test_review_count_in_nav(client_logged_in):
@@ -301,9 +302,8 @@ def test_static_assets_served(client):
     js = client.get("/static/htmx.min.js")
     assert js.status_code == 200
     assert js.text.startswith("/* htmx 2.0.")
-    css = client.get("/static/pico.classless.min.css")
-    assert css.status_code == 200
     assert client.get("/static/app.css").status_code == 200
+    assert client.get("/static/review.css").status_code == 200
 
 
 def test_healthz(client):

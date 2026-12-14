@@ -1,23 +1,9 @@
-/* Ingest and Review screens (on top of Pico classless and app.css) */
-
-.flash {
-  padding: 0.5rem 1rem;
-  border-left: 0.25rem solid #2e7d32;
-  background: rgba(46, 125, 50, 0.08);
-}
-
-.field-error {
-  display: block;
-  color: #c62828;
-}
-
-[aria-invalid="true"] {
-  border-color: #c62828;
-}
+/* Ingest and Review screens, on top of app.css. See docs/style.md. */
 
 .preview {
   max-width: 100%;
   max-height: 24rem;
+  border: 1px solid var(--rule);
 }
 
 .inline,
@@ -28,33 +14,32 @@
   margin: 0 0.5rem 0.5rem 0;
 }
 
-.row-actions button {
-  padding: 0.25rem 0.5rem;
-  margin: 0;
-}
+.row-actions { white-space: nowrap; }
+.row-actions button { padding: 0.25rem 0.5rem; margin: 0; }
 
-.undecided {
-  color: #b26a00;
-}
+/* Inline event edits: table cells are already ruled, so fields are bare. */
+table.events input, table.events select { margin: 0; min-width: 6rem; }
 
-.diff {
-  white-space: pre-wrap;
-  font-size: 0.85rem;
-}
+.undecided { color: var(--stamp); font-family: var(--mono); font-size: 0.85rem; }
+.decided { font-family: var(--mono); font-size: 0.85rem; }
 
-.diff .add {
-  background: rgba(46, 125, 50, 0.15);
+/* A new subject waiting on a decision. */
+.new-subject {
+  border-top: 1px solid var(--ink);
+  padding: 0.75rem 0 0.25rem;
+  margin-bottom: 1rem;
 }
+.new-subject header { margin-bottom: 0.5rem; }
+.new-subject header p { margin: 0.25rem 0 0; }
 
-.diff .del {
-  background: rgba(198, 40, 40, 0.15);
-}
+/* A page diff, marked up like a proofread page. */
+.page-diff { margin: 1rem 0 1.5rem; }
+.page-diff header { font-family: var(--mono); font-size: 0.85rem; margin-bottom: 0.25rem; }
 
+.diff { white-space: pre-wrap; font-size: 0.82rem; }
+.diff .add { background: #dfe8d6; }
+.diff .del { color: var(--stamp); text-decoration: line-through; }
 .diff .hunk,
-.diff .file {
-  color: #6a6a6a;
-}
+.diff .file { color: var(--ink-faded); }
 
-.check-errors li {
-  color: #c62828;
-}
+.check-errors li { color: var(--stamp); }
