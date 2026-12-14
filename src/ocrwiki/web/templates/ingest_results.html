@@ -9,8 +9,8 @@
       <td>Submission</td>
       <td>{{ o.message }}</td>
       {% else %}
-      <td>{{ o.filename }}</td>
-      <td>{{ o.status }}{% if o.message != o.status %}: {{ o.message }}{% endif %}</td>
+      <td class="fact">{{ o.filename }}</td>
+      <td><span class="fact">{{ o.status }}</span>{% if o.message != o.status %}: {{ o.message }}{% endif %}</td>
       {% endif %}
       <td>{% if o.proposal_id is not none %}<a href="/review/{{ o.proposal_id }}">Review</a>{% endif %}</td>
     </tr>

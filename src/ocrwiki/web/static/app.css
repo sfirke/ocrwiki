@@ -221,6 +221,17 @@ label, legend {
   margin-bottom: 0.9rem;
 }
 
+/* Help text under a field reads as a sentence, not a field heading. */
+label small {
+  display: block;
+  margin-top: 0.3rem;
+  font-family: var(--serif);
+  font-size: 0.85rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 fieldset { border: 1px solid var(--rule); padding: 0.5rem 0.9rem 0; }
 legend { padding: 0 0.3rem; margin-bottom: 0.3rem; }
 
@@ -261,7 +272,7 @@ input[type="checkbox"], input[type="radio"] {
 
 input[type="file"] { border: 0; padding: 0.3rem 0; }
 
-button {
+button, input[type="file"]::file-selector-button {
   font-family: var(--mono);
   font-size: 0.8rem;
   font-weight: 600;
@@ -274,8 +285,10 @@ button {
   padding: 0.4rem 0.9rem;
   cursor: pointer;
 }
+input[type="file"]::file-selector-button { margin-right: 0.75rem; }
 
 button:hover { background: var(--ink); color: var(--paper); }
+input[type="file"]::file-selector-button:hover { background: var(--ink); color: var(--paper); }
 button:disabled { opacity: 0.5; cursor: default; }
 
 /* Filter bars: fields side by side, button on the same line. */
