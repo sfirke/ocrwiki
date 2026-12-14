@@ -131,8 +131,9 @@ def _ingest_item(run: JobRun) -> None:
             extracted = extract(run.provider, app.settings, app.ctx.packs, path, raw.ext,
                                 run.usage_cb)
         except ExtractError as exc:
+            log.warning("job %s: could not read %s: %s", run.job.id, raw.staged_name, exc)
             cs = cs.model_copy(update={
-                "unreadable": [*cs.unreadable, UnreadableFile(hash=raw.hash, reason=str(exc))]})
+                "unreadable": [*cs.unreadable, UnreadableFile(hash=raw.hash, reason=exc.plain)]})
         else:
             cs = cs.model_copy(update={"extracted": [*cs.extracted, extracted]})
         with app.db.transaction():

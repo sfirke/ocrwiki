@@ -125,15 +125,19 @@ def test_big_jpeg_unmodified_and_downscaled(settings, builtin_packs, docs):
 
 
 def test_unreadable_images_raise_extract_error(docs):
-    with pytest.raises(ExtractError, match="could not read image"):
+    with pytest.raises(ExtractError, match="could not read image") as info:
         model_image(b"not an image")
+    assert info.value.plain.startswith("It isn't an image this app can open.")
+    assert "BytesIO" not in info.value.plain
     with pytest.raises(ExtractError, match="could not read image"):
         model_image((docs / "bomb.png").read_bytes())
 
 
 def test_broken_pdf_raises_extract_error(settings, builtin_packs, docs):
-    with pytest.raises(ExtractError):
+    with pytest.raises(ExtractError) as info:
         extract(FakeProvider([]), settings, builtin_packs, docs / "broken.pdf", "pdf", _noop)
+    assert info.value.plain == ("The PDF could not be opened. It may be damaged or "
+                                "password-protected.")
 
 
 def _walk(node, path="$"):
@@ -176,5 +180,7 @@ def test_image_over_pixel_limit_rejected_without_global_state(docs, monkeypatch)
 
     data = (docs / "receipt.heic").read_bytes()  # 6 MP
     monkeypatch.setattr(mod, "MAX_PIXELS", 4_000_000)  # image is between 1x and 2x the limit
-    with pytest.raises(ExtractError, match=r"could not read image: too large \(6 MP\)"):
+    with pytest.raises(ExtractError, match=r"could not read image: too large \(6 MP\)") as info:
         model_image(data)
+    assert info.value.plain == ("The image is too large: 6 megapixels, and the most it can "
+                                "read is 4.")

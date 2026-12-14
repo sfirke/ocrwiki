@@ -44,7 +44,13 @@ _TRANSCRIBE_SCHEMA = {
 
 
 class ExtractError(Exception):
-    pass
+    """A file could not be read. ``str(exc)`` is the technical detail, for the log;
+    ``plain`` is one or two sentences for the person who added the file."""
+
+    def __init__(self, detail: str, plain: str = "It may be damaged, or in a format "
+                 "this app can't open.") -> None:
+        super().__init__(detail)
+        self.plain = plain
 
 
 _HEIC_BRANDS = {
@@ -73,11 +79,18 @@ def _run(cmd: list[str]) -> bytes:
         ).stdout
     except subprocess.CalledProcessError as exc:
         err = exc.stderr.decode("utf-8", "replace").strip()
-        raise ExtractError(f"{cmd[0]} failed: {err}") from exc
+        raise ExtractError(
+            f"{cmd[0]} failed: {err}",
+            "The PDF could not be opened. It may be damaged or password-protected.") from exc
     except subprocess.TimeoutExpired as exc:
-        raise ExtractError(f"{cmd[0]} timed out after {SUBPROCESS_TIMEOUT}s") from exc
+        raise ExtractError(
+            f"{cmd[0]} timed out after {SUBPROCESS_TIMEOUT}s",
+            f"Reading it took longer than {SUBPROCESS_TIMEOUT} seconds, so it was stopped.",
+        ) from exc
     except OSError as exc:
-        raise ExtractError(f"could not run {cmd[0]}: {exc}") from exc
+        raise ExtractError(
+            f"could not run {cmd[0]}: {exc}",
+            f"The server is missing {cmd[0]}, which it needs to read PDFs.") from exc
 
 
 def pdf_pages(path: Path) -> int:
@@ -114,7 +127,9 @@ def model_image(data: bytes) -> tuple[str, str]:
     try:
         jpeg = _to_jpeg(data)
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
-        raise ExtractError(f"could not read image: {exc}") from exc
+        raise ExtractError(f"could not read image: {exc}",
+                           "It isn't an image this app can open. It may be damaged, "
+                           "or saved in another format.") from exc
     return "image/jpeg", base64.b64encode(jpeg).decode("ascii")
 
 
@@ -122,7 +137,10 @@ def _to_jpeg(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data)) as img:
         w, h = img.size
         if w * h > MAX_PIXELS:
-            raise ValueError(f"too large ({w * h / 1e6:.0f} MP)")
+            raise ExtractError(
+                f"could not read image: too large ({w * h / 1e6:.0f} MP)",
+                f"The image is too large: {w * h / 1e6:.0f} megapixels, and the most it "
+                f"can read is {MAX_PIXELS / 1e6:.0f}.")
         img.draft("RGB", (MAX_LONG_SIDE * 2, MAX_LONG_SIDE * 2))  # cheap JPEG downscale
         img = ImageOps.exif_transpose(img).convert("RGB")
         img.thumbnail((MAX_LONG_SIDE, MAX_LONG_SIDE))
@@ -189,7 +207,8 @@ def extract(
                 notes.append(f"only the first {MAX_PAGES} of {pages} pages were read")
             images = pdf_page_images(path, MAX_PAGES)
             if not images:
-                raise ExtractError("could not render any pages from the PDF")
+                raise ExtractError("could not render any pages from the PDF",
+                                   "No pages could be read from the PDF.")
         else:
             images = [path.read_bytes()]
         text = _transcribe(provider, settings, images, usage_cb)

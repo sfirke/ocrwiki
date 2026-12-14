@@ -93,6 +93,13 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _kind_label(packs, qname: str) -> str:
+    """The pack's label for an event kind ("Service"), as the ledger shows it; the
+    qualified name if no enabled pack defines the kind."""
+    kind = packs.event_kind(qname)
+    return kind.label if kind else qname
+
+
 @router.get("/subjects/{subject_id}", response_class=HTMLResponse)
 def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Response:
     state = get_state(request)
@@ -104,11 +111,13 @@ def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Respon
     text = _read_text(state.ctx.root / page_path)
     body = render_page(text, page_path, make_link_map(registry)) if text is not None else None
     events = state.ctx.index.events_for(subject_id)
+    packs = state.ctx.packs
     context = {
         "subject": subject,
         "ancestors": registry.ancestors(subject_id),
         "body": body,
-        "events": [(e, [(r, source_url(r)) for r in e.sources]) for e in events],
+        "events": [(e, _kind_label(packs, e.kind), [(r, source_url(r)) for r in e.sources])
+                   for e in events],
         "history": state.ctx.repo.log_for(page_path, HISTORY_LINES),
         "page_path": page_path,
         "fields": sorted(subject.fields.items()),
