@@ -321,3 +321,27 @@ def test_encode_shortens_lists_by_whole_items(monkeypatch):
     out = json.loads(tools_mod._encode(items))
     assert len(json.dumps(out)) < 300
     assert out[:-1] == items[: len(out) - 1] and "more not shown" in out[-1]["truncated"]
+
+
+NOTE_REF = "sha256:" + "e" * 64
+
+
+def test_update_of_committed_event_cites_the_item(ctx, committed):
+    tctx = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[GARDEN_REF, NEW_REF, NOTE_REF])
+    ok(tctx, "propose_event_update", {"id": committed.id,
+                                      "changes_json": '{"summary": "Igniter replaced"}'})
+    upd = tctx.cs.events[0]
+    assert upd.summary == "Igniter replaced"
+    assert upd.sources == [GARDEN_REF, NEW_REF, NOTE_REF]
+    # a second update adds nothing twice
+    ok(tctx, "propose_event_update", {"id": committed.id,
+                                      "changes_json": '{"summary": "Igniter swapped"}'})
+    assert tctx.cs.events[0].sources == [GARDEN_REF, NEW_REF, NOTE_REF]
+
+
+def test_update_of_pending_event_leaves_sources(ctx):
+    tctx = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[GARDEN_REF])
+    new_id = ok(tctx, "add_event", EVENT)["id"]
+    tctx.source_refs = [GARDEN_REF, NOTE_REF]
+    ok(tctx, "propose_event_update", {"id": new_id, "changes_json": '{"summary": "Carrots"}'})
+    assert [(e.summary, e.sources) for e in tctx.cs.events] == [("Carrots", [GARDEN_REF])]

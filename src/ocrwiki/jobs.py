@@ -26,7 +26,8 @@ from ocrwiki.ai.provider import (
     msgs_to_json,
 )
 from ocrwiki.appdb import Job, Proposal
-from ocrwiki.proposals.changeset import Changeset
+from ocrwiki.ingest import clean_line
+from ocrwiki.proposals.changeset import Changeset, UnreadableFile
 from ocrwiki.state import AppState
 from ocrwiki.tools import ToolContext
 
@@ -97,6 +98,7 @@ def _base_changeset(cs: Changeset) -> Changeset:
 def _save_outcome(run: JobRun, cs: Changeset, outcome: AgentOutcome) -> None:
     """Store the agent's result and finish the job, atomically."""
     chat = [{"role": "agent", "text": outcome.summary}] if outcome.summary else []
+    title = clean_line(outcome.title)
     with run.app.db.transaction():
         run.save(
             changeset_json=cs.model_dump_json(),
@@ -105,49 +107,52 @@ def _save_outcome(run: JobRun, cs: Changeset, outcome: AgentOutcome) -> None:
             chat=chat,
             status="ready",
             error=None,
+            **({"title": title} if title is not None else {}),
         )
         run.app.db.finish_job(run.job.id)
 
 
-def _ingest(run: JobRun) -> None:
-    app, payload = run.app, run.job.payload or {}
-    h = payload.get("hash")
+def _ingest_item(run: JobRun) -> None:
+    """Extract every file of the item that is not yet extracted, stop if any cannot be
+    read, then run the agent once over the whole item."""
+    app = run.app
     cs = run.changeset()
-    raw = next((r for r in cs.raw if r.hash == h), None)
-    if raw is None:
-        raise JobError(f"the proposal has no document sha256:{h}")
-    extracted = next((x for x in cs.extracted if x.hash == h), None)
-    if extracted is None:  # a retry after extraction succeeded never re-extracts
+    if not cs.raw and not cs.notes:
+        raise JobError("the proposal has nothing to file")
+    cs = cs.model_copy(update={"unreadable": []})
+    for raw in cs.raw:
+        if any(x.hash == raw.hash for x in cs.extracted):  # a retry never re-extracts
+            continue
         path = app.settings.staging_dir / raw.staged_name
         if not path.is_file():
             raise JobError(f"the staged upload {raw.staged_name} is missing; upload it again")
         run.phase = "extract"
-        extracted = extract(run.provider, app.settings, app.ctx.packs, path, raw.ext,
-                            run.usage_cb)
-        cs = cs.model_copy(update={"extracted": [*cs.extracted, extracted]})
+        try:
+            extracted = extract(run.provider, app.settings, app.ctx.packs, path, raw.ext,
+                                run.usage_cb)
+        except ExtractError as exc:
+            cs = cs.model_copy(update={
+                "unreadable": [*cs.unreadable, UnreadableFile(hash=raw.hash, reason=str(exc))]})
+        else:
+            cs = cs.model_copy(update={"extracted": [*cs.extracted, extracted]})
         with app.db.transaction():
             run.save(changeset_json=cs.model_dump_json())
+    if cs.unreadable:
+        raise JobError("A file could not be read")
     run.phase = "write"
-    tctx = ToolContext(ctx=app.ctx, cs=_base_changeset(cs), source_refs=[raw.ref])
-    outcome = run_propose(run.provider, app.settings, tctx, extracted, None, run.usage_cb)
-    _save_outcome(run, tctx.cs, outcome)
-
-
-def _ingest_note(run: JobRun) -> None:
-    cs = run.changeset()
-    note_id = (run.job.payload or {}).get("note_id")
-    note = next((n for n in cs.notes if n.id == note_id), None)
-    if note is None:
-        raise JobError(f"the proposal has no note {note_id}")
-    run.phase = "write"
-    tctx = ToolContext(ctx=run.app.ctx, cs=_base_changeset(cs), source_refs=[note.ref])
-    outcome = run_propose(run.provider, run.app.settings, tctx, None, note, run.usage_cb)
+    by_hash = {x.hash: x for x in cs.extracted}
+    extracted_in_order = [by_hash[r.hash] for r in cs.raw]
+    refs = [r.ref for r in cs.raw] + [n.ref for n in cs.notes]
+    tctx = ToolContext(ctx=app.ctx, cs=_base_changeset(cs), source_refs=refs)
+    outcome = run_propose(run.provider, app.settings, tctx, extracted_in_order,
+                          cs.notes[0] if cs.notes else None, run.usage_cb)
     _save_outcome(run, tctx.cs, outcome)
 
 
 HANDLERS: dict[str, Callable[[JobRun], None]] = {
-    "ingest": _ingest,
-    "ingest_note": _ingest_note,
+    "ingest_item": _ingest_item,
+    "ingest": _ingest_item,
+    "ingest_note": _ingest_item,
 }
 
 

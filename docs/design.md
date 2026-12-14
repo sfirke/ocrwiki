@@ -9,7 +9,7 @@
 ocrwiki (working name) is a self-hosted app that turns invoices, bills, photos and quick notes about a home and its vehicles into a growing maintenance history: readable wiki pages backed by a structured event log, all kept in git so every AI edit can be reviewed and undone.
 
 - **Who it's for:** one household, run by someone comfortable with Docker. It's single-tenant, so there's one deployment per household. v1 has one account; other household members join by invite later.
-- **What goes in:** PDFs, phone photos of receipts, and free text ("replaced furnace filter today, $22"), one at a time or as a bulk import of a backlog.
+- **What goes in:** PDFs, phone photos of receipts, and free text ("replaced furnace filter today, $22"), one occurrence at a time (a bulk import of a backlog is deferred).
 - **What comes out:** a page per subject (furnace, roof, paint colors, or for a car oil changes, tires, etc.) with its story and history, a ledger you can sort and total, and answers to questions like "where'd we buy the snow tires?"
 - **Where you use it:** a minimal web UI. An MCP endpoint, so the Claude app and other agents can read and propose changes, comes after v1.
 - **Inspiration:** Karpathy's LLM Wiki pattern, in which an LLM compiles raw sources into a persistent, linked markdown wiki, plus a ledger for the numbers.
@@ -62,14 +62,14 @@ The web UI is a thin front end over the shared tools. Every approved proposal be
 - **Git:** git and git-lfs ship in the image and are called through subprocess. An in-process lock serializes git operations, and every write is a commit on main.
 - **HTTPS:** put Caddy, or an existing reverse proxy or tunnel, in front of the container. Session cookies are Secure, so the UI needs HTTPS; the Claude app connection will need it too.
 - **Where it runs:** anywhere that keeps one container running with a persistent volume: a VPS, a home server or NAS, Fly.io, Railway. Scale-to-zero platforms are a poor fit, because git and SQLite need a local disk and background jobs need the process to stay up. Images are built for amd64 and arm64.
-- **Screens in v1:** Ingest (upload one file or many, or type a note), Review (one proposal, or a batch from a bulk import), Subjects (a subject's page plus its events), Ledger (sortable table), Settings (account, git remote, backup status, packs, token log).
+- **Screens in v1:** Ingest (one form per occurrence: files, what happened, or both), Review (one proposal), Subjects (a subject's page plus its events), Ledger (sortable table), Settings (account, git remote, backup status, packs, token log).
 - **Deferred screens:** Ask, only if the MCP server doesn't already cover it (see Roadmap).
 
 ## AI flow
 
 The AI never writes to main directly. Each ingest becomes a proposal, a pending changeset held in `app.db`, that the owner approves, edits or rejects in the Review screen. Approving writes the whole changeset as one commit, so git history holds only approved changes.
 
-1. **Inbox:** the file is hashed. A known hash is an exact copy, so it's flagged as a duplicate and stops there. Otherwise it's held in a staging folder outside the repo, and a job is queued. A bulk import queues one job per file.
+1. **Inbox:** each file is hashed (an item can hold several). A known hash is an exact copy, so it's flagged as a duplicate and stops there. Otherwise it's held in a staging folder outside the repo, and a job is queued. Each item (one occurrence: its files and the owner's note) queues one job.
 2. **Extract:** if a PDF has a text layer, its text comes from `pdftotext` with no model call. Photos, scans and PDFs without text go to a vision model. A model then turns the text into the fields the enabled packs define. Results are kept with the proposal and never recomputed unless asked.
 3. **Match subjects:** the agent matches the document to existing subjects by name, aliases and fields, following the matching rules in AGENTS.md. Good prompts should get most of these right, but any subject the agent would create is marked as new rather than created quietly.
 4. **Propose:** the agent reads AGENTS.md, the subject registry, the enabled packs and the relevant pages, then builds the changeset: event files, new subjects, narrative page edits, and the raw and extracted files. Every event and claim cites its source. One document can touch several subjects: an invoice covering the furnace and the water heater becomes an event for each, both citing the same file, plus edits to both pages.
@@ -77,7 +77,8 @@ The AI never writes to main directly. Each ingest becomes a proposal, a pending 
 6. **Review:** new subjects come first, each its own decision: accept, rename, or match to an existing subject instead. Below them, events show as a table grouped by subject and page changes as a diff. Small fixes (a date, an amount, a word on a page) are made inline. Approve writes the changeset to main as one commit authored by the approver, rebuilds the cache and the generated page sections, and pushes to the remote. Reject discards the changeset and the staged file. Keep document only commits just the raw and extracted files.
 
 - **Stale proposals:** approvals run one at a time under the git lock, so there is nothing to rebase. If a page a proposal edits has changed since the proposal was made, Review marks it stale and the agent redoes that page edit against the current page.
-- **Bulk import:** a backlog (often hundreds of documents on day one) goes through the same steps, one proposal per document, but Review shows the batch together. New subjects proposed by several documents are merged so each is decided once, and every document's events appear in one table where you approve all of them or only the checked rows.
+- **An item is one occurrence:** its files and the owner's note go to one agent run; the note is a source the agent can cite.
+- **Bulk import (deferred):** a backlog (often hundreds of documents on day one) goes through the same steps, one proposal per document, but Review shows the batch together. New subjects proposed by several documents are merged so each is decided once, and every document's events appear in one table where you approve all of them or only the checked rows.
 - **Revise by chat:** on any proposal, the reviewer can reply in plain words ("Good, but it was the front brakes that got replaced, not the rear"). The agent amends the same changeset, the checks run again, and Review shows the updated diff. Inline edits stay the quick path for a single date, amount or word.
 - **Agent loop:** a tool-use loop behind a small provider interface (see Models and providers), calling the shared tool layer. Only `propose_*` and `add_event` write, and only to the pending changeset.
 - **Deferred parts of the flow:**
@@ -193,15 +194,16 @@ The kinds and fields draw on LubeLogger (service, repair and upgrade records, od
 v1 is the ingest-to-review loop in the browser for one account. Everything deferred builds on that loop.
 
 - **Step 0, extraction spike:** before any UI, run the extraction and subject-matching prompts in a script over 30–50 real documents. Record field accuracy, subject-match accuracy and cost per document.
-- **v1 (core loop):** data repo bootstrap with LFS; one admin account (setup token, sessions, CLI password reset); pack loader with the built-in home and vehicle packs; Ingest with bulk upload and notes; text-layer-first extraction with vision fallback; exact-hash duplicate check; subject matching with new subjects as separate decisions; proposals as pending changesets with pre-review checks; Review with inline edits, revise by chat and batch review; generated ledger sections on subject pages; Subjects; Ledger; git push to the remote with the "Not backed up" banner; models set by env var; token log.
+- **v1 (core loop):** data repo bootstrap with LFS; one admin account (setup token, sessions, CLI password reset); pack loader with the built-in home and vehicle packs; Ingest by occurrence (files, notes, or both); text-layer-first extraction with vision fallback; exact-hash duplicate check; subject matching with new subjects as separate decisions; proposals as pending changesets with pre-review checks; Review with inline edits and revise by chat; generated ledger sections on subject pages; Subjects; Ledger; git push to the remote with the "Not backed up" banner; models set by env var; token log.
 - **Deferred, roughly in order:**
-  1. **Household members:** invite links and admin/member roles.
-  2. **Duplicates:** the semantic duplicate check.
-  3. **MCP server:** the shared tool layer exposed over MCP with scoped API keys, so Claude Code and other agents can read and propose. This may make the Ask screen unnecessary, since Claude Code or the Claude app could answer "where'd we buy the snow tires?" with the read tools.
-  4. **Ask screen:** built only if MCP doesn't already cover it.
-  5. **Claude app OAuth:** minimal OAuth 2.1 for accounts without connector header support.
-  6. **Models and providers:** model menus filled from the provider's models endpoint; an OpenAI-compatible adapter.
-  7. **Custom packs:** hand-written and AI-drafted packs, and pack migrations.
-  8. **Upkeep:** wiki restructuring (`move_page`, splits, merges, subject moves); due dates from `next_due` and per-category intervals; a periodic cleanup pass for contradictions, orphan pages and missing costs.
-  9. **Storage and access:** Export button; S3-compatible raw storage; a stateless mode for scale-to-zero hosts (`app.db` replicated to S3 with Litestream, LFS files fetched on demand); email-in and a phone share target; TOTP; a read-only viewer role.
-  10. **Manual edits:** detect files changed outside the app and commit them as manual edits.
+  1. **Bulk import and batch review:** the backlog flow described under the AI flow.
+  2. **Household members:** invite links and admin/member roles.
+  3. **Duplicates:** the semantic duplicate check.
+  4. **MCP server:** the shared tool layer exposed over MCP with scoped API keys, so Claude Code and other agents can read and propose. This may make the Ask screen unnecessary, since Claude Code or the Claude app could answer "where'd we buy the snow tires?" with the read tools.
+  5. **Ask screen:** built only if MCP doesn't already cover it.
+  6. **Claude app OAuth:** minimal OAuth 2.1 for accounts without connector header support.
+  7. **Models and providers:** model menus filled from the provider's models endpoint; an OpenAI-compatible adapter.
+  8. **Custom packs:** hand-written and AI-drafted packs, and pack migrations.
+  9. **Upkeep:** wiki restructuring (`move_page`, splits, merges, subject moves); due dates from `next_due` and per-category intervals; a periodic cleanup pass for contradictions, orphan pages and missing costs.
+  10. **Storage and access:** Export button; S3-compatible raw storage; a stateless mode for scale-to-zero hosts (`app.db` replicated to S3 with Litestream, LFS files fetched on demand); email-in and a phone share target; TOTP; a read-only viewer role.
+  11. **Manual edits:** detect files changed outside the app and commit them as manual edits.

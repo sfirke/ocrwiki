@@ -292,6 +292,9 @@ def propose_event_update(tctx: ToolContext, id: str, changes_json: str) -> dict:
         updated = Event.model_validate({**base.model_dump(mode="json"), **changes})
     except ValidationError as err:
         raise ToolError("invalid event: " + _validation_message(err)) from err
+    if pos is None:  # a committed event: the changeset now cites the current item too
+        extra = [ref for ref in tctx.source_refs if ref not in updated.sources]
+        updated = updated.model_copy(update={"sources": [*updated.sources, *extra]})
     _check_event(tctx, updated)
     _put_event(tctx, pos, updated)
     return {"id": id}
@@ -420,8 +423,9 @@ TOOL_SPECS: list[ToolSpec] = [
              _obj({"id": _STR, "changes_json": _STR})),
     ToolSpec("propose_event_source",
              "Cite the current source on an existing event (pending or committed), when "
-             "the source is another copy of something already recorded: a receipt for an "
-             "invoiced job, a photo of a scanned bill. Adds no event and changes nothing "
+             "the source is another copy of something already recorded, or more about it (an "
+             "explanation or correction from the owner): a receipt for an invoiced job, "
+             "a photo of a scanned bill. Adds no event and changes nothing "
              "else; existing sources are kept.",
              _obj({"id": _STR})),
     ToolSpec("propose_event_removal",
@@ -435,7 +439,11 @@ TOOL_SPECS: list[ToolSpec] = [
              "Call when the changeset is complete. The checks run; any problems come back "
              "as the result for you to fix.",
              _obj({"summary": {"type": "string",
-                               "description": "one or two sentences for the reviewer"}})),
+                               "description": "one or two sentences for the reviewer"},
+                   "title": _opt({"type": "string",
+                                  "description": "a short, specific title for this occurrence, "
+                                                 "e.g. 'Gutters cleaned, Smith & Sons "
+                                                 "second visit'"})})),
 ]
 
 _SPECS = {s.name: s for s in TOOL_SPECS}

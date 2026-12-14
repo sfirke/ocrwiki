@@ -28,6 +28,7 @@ from ocrwiki.appdb import Proposal, User
 from ocrwiki.core.model import Event, event_path, load_event
 from ocrwiki.core.registry import Registry
 from ocrwiki.datarepo.git import GitError, redact
+from ocrwiki.ingest import _accept_lock, proceed_item
 from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
 from ocrwiki.proposals.apply import (
     ApplyError,
@@ -122,20 +123,25 @@ def _save(state: AppState, pid: int, cs: Changeset) -> list[CheckError]:
 
 # -- view building --------------------------------------------------------------------
 def _source(cs: Changeset) -> dict[str, Any]:
-    out: dict[str, Any] = {"raw": None, "note": None, "summary": None, "warnings": []}
-    if cs.raw:
-        r = cs.raw[0]
-        out["raw"] = {"hash": r.hash, "ext": r.ext, "image": r.ext in IMAGE_EXTS}
-    if cs.notes:
-        out["note"] = cs.notes[0].text
-    for x in cs.extracted:
-        doc = x.fields.get("document")
-        if isinstance(doc, dict) and isinstance(doc.get("summary"), str):
-            out["summary"] = doc["summary"]
-        warnings = x.fields.get("_warnings")
-        if isinstance(warnings, list):
-            out["warnings"] += [str(w) for w in warnings]
-    return out
+    """Every file of the item with what was read from it, and the owner's note."""
+    unreadable = {u.hash: u.reason for u in cs.unreadable}
+    files = []
+    for r in cs.raw:
+        entry: dict[str, Any] = {
+            "hash": r.hash, "ext": r.ext, "image": r.ext in IMAGE_EXTS,
+            "name": r.name or f"{r.ext.upper()} file", "summary": None, "warnings": [],
+            "unreadable": unreadable.get(r.hash)}
+        for x in cs.extracted:
+            if x.hash != r.hash:
+                continue
+            doc = x.fields.get("document")
+            if isinstance(doc, dict) and isinstance(doc.get("summary"), str):
+                entry["summary"] = doc["summary"]
+            warnings = x.fields.get("_warnings")
+            if isinstance(warnings, list):
+                entry["warnings"] += [str(w) for w in warnings]
+        files.append(entry)
+    return {"files": files, "note": cs.notes[0].text if cs.notes else None}
 
 
 def _subject_names(registry: Registry, cs: Changeset) -> dict[str, str]:
@@ -634,11 +640,15 @@ def reject_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
         # closed first: a failed delete leaves a stray file, never a live proposal
         # whose upload is gone
         state.db.update_proposal(pid, status="rejected")
-        for r in _changeset(p).raw:
-            try:
-                (state.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
-            except OSError:
-                log.warning("could not delete staged file %s", r.staged_name, exc_info=True)
+        # the accept lock (after the proposal's, as in proceed_item) keeps a concurrent
+        # upload of the same bytes from losing the staged copy it just wrote
+        with _accept_lock:
+            for r in _changeset(p).raw:
+                try:
+                    (state.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
+                except OSError:
+                    log.warning("could not delete staged file %s", r.staged_name,
+                                exc_info=True)
     return redirect(request, "/review")
 
 
@@ -646,16 +656,12 @@ def _requeue(request: Request, state: AppState, p: Proposal) -> Response:
     """Run the proposal's job again: it starts over from the source (documents,
     notes and extraction), dropping the earlier proposal."""
     cs = _changeset(p)
-    if cs.raw:
-        kind, payload = "ingest", {"hash": cs.raw[0].hash, "ext": cs.raw[0].ext}
-    elif cs.notes:
-        kind, payload = "ingest_note", {"note_id": cs.notes[0].id}
-    else:
+    if not cs.raw and not cs.notes:
         return _review_page(request, state, p, status_code=409,
-                            action_error="This proposal has no document to retry")
+                            action_error="Nothing to file: this proposal has no document or note")
     with state.db.transaction():
         state.db.update_proposal(p.id, status="working", error=None)
-        state.db.enqueue_job(kind, payload, p.id, p.batch_id)
+        state.db.enqueue_job("ingest_item", {}, p.id, p.batch_id)
     return redirect(request, "/review")
 
 
@@ -668,6 +674,22 @@ def retry_proposal(request: Request, pid: int, user: CurrentUser) -> Response:
         except NotReady as exc:
             return _not_ready(request, exc.proposal)
         return _requeue(request, state, p)
+
+
+@router.post("/review/{pid}/proceed")
+def proceed_proposal(request: Request, pid: int, user: CurrentUser,
+                     text: Annotated[str, Form()] = "") -> Response:
+    """Go on without the files that could not be read, optionally saying what they were."""
+    state = get_state(request)
+    with _proposal_lock(pid):
+        try:
+            p = _ready(state, pid, "failed")
+        except NotReady as exc:
+            return _not_ready(request, exc.proposal)
+        error = proceed_item(state, pid, text)
+        if error:
+            return _review_page(request, state, p, action_error=error, status_code=409)
+    return redirect(request, "/review")
 
 
 @router.post("/review/{pid}/rerun")

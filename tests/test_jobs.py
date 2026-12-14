@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 
 import pytest
+from helpers import PNG, sha
 
 from ocrwiki.ai.provider import (
     ModelUnavailable,
@@ -11,7 +12,7 @@ from ocrwiki.ai.provider import (
     reply_tools,
     tool_use,
 )
-from ocrwiki.ingest import accept_files, accept_note
+from ocrwiki.ingest import accept_item
 from ocrwiki.jobs import JobRunner, run_pending_jobs
 from ocrwiki.proposals.apply import Recovery
 from ocrwiki.proposals.changeset import Changeset
@@ -28,7 +29,7 @@ def agent_script(summary="Planted carrots in the kitchen bed"):
 
 
 def upload(app, pdf_bytes) -> int:
-    [o] = accept_files(app, [("receipt.pdf", pdf_bytes)], None)
+    o = accept_item(app, [("receipt.pdf", pdf_bytes)], "")
     assert o.status == "queued"
     return o.proposal_id
 
@@ -92,14 +93,14 @@ async def test_stop_does_not_wait_for_the_job_in_flight(app, fake_provider, pdf_
     import ocrwiki.jobs as jobs_mod
 
     gate, started = threading.Event(), threading.Event()
-    real = jobs_mod.HANDLERS["ingest"]
+    real = jobs_mod.HANDLERS["ingest_item"]
 
     def slow(run):
         started.set()
         gate.wait(5)
         real(run)
 
-    monkeypatch.setitem(jobs_mod.HANDLERS, "ingest", slow)
+    monkeypatch.setitem(jobs_mod.HANDLERS, "ingest_item", slow)
     fake_provider.script += [FIELDS, *agent_script()]
     pid = upload(app, pdf_bytes)
     runner = JobRunner(app, poll_s=0.01)
@@ -154,11 +155,33 @@ def test_retry_after_agent_failure_reuses_extraction(app, fake_provider, pdf_byt
     fake_provider.calls.clear()
     fake_provider.script += agent_script()
     app.db.update_proposal(pid, status="working", error=None)
-    app.db.enqueue_job("ingest", app.db.list_jobs()[0].payload, pid)
+    app.db.enqueue_job("ingest_item", {}, pid)
     run_pending_jobs(app)
     assert app.db.get_proposal(pid).status == "ready"
     assert [c["method"] for c in fake_provider.calls] == ["chat", "chat"]  # no extract call
     assert len(cs_of(app, pid).extracted) == 1
+
+
+def test_retry_after_a_later_files_extraction_error_keeps_the_earlier_one(
+        app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("b.pdf", pdf_bytes + b"%x")], "")
+    pid = o.proposal_id
+    fake_provider.script += [FIELDS, ProviderError("overloaded", retryable=True)]
+    run_pending_jobs(app)
+    p = app.db.get_proposal(pid)
+    assert p.status == "failed" and "overloaded" in p.error
+    assert len(cs_of(app, pid).extracted) == 1  # file 1 is saved
+
+    fake_provider.calls.clear()
+    fake_provider.script += [FIELDS, *agent_script()]  # one extraction reply, then the agent
+    app.db.update_proposal(pid, status="working", error=None)
+    app.db.enqueue_job("ingest_item", {}, pid)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).status == "ready"
+    assert fake_provider.script == []  # file 1 was not extracted again
+    assert [c["method"] for c in fake_provider.calls].count("chat") == 2
+    assert len(fake_provider.calls) == 3  # file 2's extraction and two agent turns
+    assert len(cs_of(app, pid).extracted) == 2
 
 
 @pytest.mark.parametrize("exc,text", [
@@ -198,7 +221,7 @@ def test_internal_error_fails_job_and_runner_continues(app, fake_provider, pdf_b
     monkeypatch.setattr(jobs_mod, "run_propose", boom)
     fake_provider.script += [FIELDS]
     first = upload(app, pdf_bytes)
-    second = accept_note(app, "Watered the herb bed").proposal_id
+    second = accept_item(app, [], "Watered the herb bed").proposal_id
     fake_provider.script += [reply_text("Nothing to record")]
     assert run_pending_jobs(app) == 2
     p = app.db.get_proposal(first)
@@ -208,7 +231,7 @@ def test_internal_error_fails_job_and_runner_continues(app, fake_provider, pdf_b
 
 def test_note_job(app, fake_provider):
     fake_provider.script += [reply_text("Nothing to record")]
-    pid = accept_note(app, "Watered the herb bed").proposal_id
+    pid = accept_item(app, [], "Watered the herb bed").proposal_id
     run_pending_jobs(app)
     p = app.db.get_proposal(pid)
     assert p.status == "ready" and p.chat == [{"role": "agent", "text": "Nothing to record"}]
@@ -321,10 +344,60 @@ async def test_start_refuses_while_a_job_is_still_running(app):
 
 def test_about_survives_the_job_and_reaches_the_agent(app, fake_provider, pdf_bytes):
     fake_provider.script += [FIELDS, *agent_script()]
-    [o] = accept_files(app, [("r.pdf", pdf_bytes)], None, about="Kitchen bed")
+    o = accept_item(app, [("r.pdf", pdf_bytes)], "", about="Kitchen bed")
     pid = o.proposal_id
     run_pending_jobs(app)
     assert app.db.get_proposal(pid).status == "ready"
     assert cs_of(app, pid).about == "Kitchen bed"
     chat = next(c for c in fake_provider.calls if c["method"] == "chat")
     assert "Kitchen bed" in chat["messages"][0].content[0].text
+
+
+def test_item_with_two_files_and_note_runs_once(app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("b.pdf", pdf_bytes + b"%x")], "Igniter")
+    fake_provider.script += [FIELDS, FIELDS, *agent_script()]
+    assert run_pending_jobs(app) == 1
+    p = app.db.get_proposal(o.proposal_id)
+    cs = cs_of(app, o.proposal_id)
+    assert p.status == "ready" and len(cs.extracted) == 2
+    assert cs.events[0].sources == [*(r.ref for r in cs.raw), cs.notes[0].ref]
+
+
+def test_agent_title_replaces_placeholder(app, fake_provider, pdf_bytes):
+    fake_provider.script += [FIELDS, reply_tools(tool_use("finish", {
+        "summary": "s", "title": "  Carrot seeds\nbought  "}))]
+    pid = upload(app, pdf_bytes)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).title == "Carrot seeds bought"
+
+
+@pytest.mark.parametrize("title", [None, "   "])
+def test_blank_title_keeps_placeholder(app, fake_provider, pdf_bytes, title):
+    finish = {"summary": "s"} if title is None else {"summary": "s", "title": title}
+    fake_provider.script += [FIELDS, reply_tools(tool_use("finish", finish))]
+    pid = upload(app, pdf_bytes)
+    run_pending_jobs(app)
+    assert app.db.get_proposal(pid).title == "receipt.pdf"
+
+
+def test_unreadable_file_stops_before_the_agent(app, fake_provider, pdf_bytes):
+    o = accept_item(app, [("a.pdf", pdf_bytes), ("bad.png", PNG)], "")
+    fake_provider.script += [FIELDS]  # only the PDF's extraction; no agent turns
+    run_pending_jobs(app)
+    p = app.db.get_proposal(o.proposal_id)
+    cs = cs_of(app, o.proposal_id)
+    assert p.status == "failed" and p.error == "A file could not be read"
+    assert [u.hash for u in cs.unreadable] == [sha(PNG)] and len(cs.extracted) == 1
+    assert fake_provider.script == []  # no write-model call was made
+
+
+def test_legacy_ingest_job_still_runs(app, fake_provider, pdf_bytes):
+    pid = upload(app, pdf_bytes)
+    fake_provider.script += [FIELDS, *agent_script()]
+    assert run_pending_jobs(app) == 1
+    # a job queued by the old version, with its old payload, on the same proposal
+    app.db.update_proposal(pid, status="working")
+    app.db.enqueue_job("ingest", {"hash": sha(pdf_bytes), "ext": "pdf"}, pid)
+    fake_provider.script += agent_script()  # extraction is reused, not redone
+    assert run_pending_jobs(app) == 1
+    assert app.db.get_proposal(pid).status == "ready"
