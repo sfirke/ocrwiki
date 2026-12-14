@@ -863,6 +863,9 @@ def test_unreadable_file_offers_proceed(web, unreadable_item):
     assert f'action="/review/{unreadable_item}/retry"' in page  # unreadable files are re-read
     assert "Add to what happened" in page
     assert "A file could not be read" not in page  # the generic marker is not repeated
+    # the reason is a plain sentence, not the image library's error
+    assert "bad.png could not be read. It isn&#39;t an image this app can open." in page
+    assert "BytesIO" not in page and "could not read image" not in page
 
 
 def test_unreadable_panel_shows_a_different_error(web, unreadable_item):
