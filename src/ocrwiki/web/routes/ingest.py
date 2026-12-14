@@ -1,4 +1,4 @@
-"""The Ingest screen: upload documents or write a note; each becomes a proposal."""
+"""The Ingest screen: files, what happened, or both; one submission is one proposal."""
 
 from __future__ import annotations
 
@@ -11,11 +11,15 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ocrwiki.ingest import MAX_UPLOAD_BYTES, IngestOutcome, accept_item
+from ocrwiki.ingest import (
+    MAX_ITEM_BYTES,
+    MAX_ITEM_FILES,
+    MAX_UPLOAD_BYTES,
+    IngestOutcome,
+    accept_item,
+)
 from ocrwiki.web.deps import CurrentUser, get_state, render
 
-MAX_FILES_PER_UPLOAD = 200
-MAX_TOTAL_BYTES = 512 * 1024 * 1024  # per upload request, all files together
 CHUNK_BYTES = 1024 * 1024
 ACCEPT = ".pdf,.jpg,.jpeg,.png,.heic,.webp,image/*"
 
@@ -47,12 +51,7 @@ def _results(request: Request, outcomes: list[IngestOutcome], error: str | None 
     is_htmx = bool(request.headers.get("HX-Request"))
     if is_htmx:
         status_code = 200
-    db = get_state(request).db
-    rows = []
-    for o in outcomes:
-        p = db.get_proposal(o.proposal_id) if o.proposal_id is not None else None
-        rows.append({"o": o, "batch_id": p.batch_id if p else None})
-    context = {"rows": rows, "error": error}
+    context = {"rows": outcomes, "error": error}
     if not is_htmx:
         context |= _page_context(request)
     name = "ingest_results.html" if is_htmx else "ingest.html"
@@ -73,7 +72,7 @@ class _UploadRoute(APIRoute):
                 if exc.status_code != 400 or request.method != "POST":
                     raise
                 error = (f"The upload could not be read ({exc.detail}); upload at most "
-                         f"{MAX_FILES_PER_UPLOAD} files at a time")
+                         f"{MAX_ITEM_FILES} files at a time")
                 return await asyncio.to_thread(_results, request, [], error, 400)
 
         return handle
@@ -88,26 +87,24 @@ def ingest_page(request: Request, user: CurrentUser) -> Response:
                   {"rows": None, "error": None, **_page_context(request)})
 
 
-@router.post("/ingest/files")
-async def ingest_files(
+@router.post("/ingest")
+async def ingest_item(
     request: Request,
     user: CurrentUser,
     files: Annotated[list[UploadFile], File()] = [],  # noqa: B006 (FastAPI copies it)
+    text: Annotated[str, Form()] = "",
     about: Annotated[str, Form()] = "",
 ) -> Response:
     files = [f for f in files if f.filename or f.size]
-    if not files:
-        return _results(request, [], "Choose at least one file to upload", 400)
-    if len(files) > MAX_FILES_PER_UPLOAD:
-        return _results(request, [], f"Upload at most {MAX_FILES_PER_UPLOAD} files at a time",
-                        400)
-    if sum(f.size or 0 for f in files) > MAX_TOTAL_BYTES:
-        return _results(request, [], "Upload at most 512 MB at a time; split the files "
-                                     "into smaller uploads", 400)
+    if len(files) > MAX_ITEM_FILES:
+        return _results(request, [], f"Upload at most {MAX_ITEM_FILES} files at a time", 400)
+    if sum(f.size or 0 for f in files) > MAX_ITEM_BYTES:
+        return _results(request, [], f"Upload at most {MAX_ITEM_BYTES // 2**20} MB at a "
+                                     "time; split the files into smaller items", 400)
     data = [(f.filename or "upload", await _read_capped(f, MAX_UPLOAD_BYTES)) for f in files]
 
     def finish() -> Response:  # hashing, staging, sqlite: off the event loop
-        return _results(request, [accept_item(get_state(request), data, "", about)])
+        return _results(request, [accept_item(get_state(request), data, text, about)])
 
     return await asyncio.to_thread(finish)
 

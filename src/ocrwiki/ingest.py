@@ -33,13 +33,14 @@ UNSUPPORTED = "unsupported type (PDF, JPEG, PNG, HEIC or WebP)"
 # one upload at a time per process: the duplicate check and the proposal it leads to
 # must not interleave with another upload of the same file
 _accept_lock = threading.Lock()
+
 OPEN_STATUSES = ("working", "ready", "failed")
 
 
 @dataclass(frozen=True)
 class IngestOutcome:
     filename: str
-    status: Literal["queued", "duplicate", "rejected"]
+    status: Literal["queued", "rejected"]
     message: str
     proposal_id: int | None = None
     existing: str | None = None

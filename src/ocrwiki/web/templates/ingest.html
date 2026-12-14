@@ -2,45 +2,26 @@
 {% block title %}Ingest · ocrwiki{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="/static/review.css">
-<h1>Ingest</h1>
-<section>
-  <h2>Upload documents</h2>
-  <p>Receipts, invoices and bills: PDF, JPEG, PNG, HEIC or WebP, up to 50 MB each.</p>
-  <form method="post" action="/ingest/files" enctype="multipart/form-data"
-        hx-post="/ingest/files" hx-encoding="multipart/form-data"
-        hx-target="#ingest-results" hx-swap="innerHTML" hx-disabled-elt="find button">
-    <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <label>Files
-      <input type="file" name="files" multiple accept="{{ accept }}" required>
-    </label>
-    <label>For (optional)
-      <input name="about" list="subject-names" maxlength="200" autocomplete="off">
-      <small>The subject these files are about, if you know it. Leave blank to let the assistant decide.</small>
-    </label>
-    <label>Batch label (optional)
-      <input name="batch_label" maxlength="200" autocomplete="off">
-    </label>
-    <button type="submit">Upload</button>
-    <span class="htmx-indicator">Uploading…</span>
-  </form>
-</section>
-<section>
-  <h2>Write a note</h2>
-  <form method="post" action="/ingest/note"
-        hx-post="/ingest/note" hx-target="#ingest-results" hx-swap="innerHTML"
-        hx-disabled-elt="find button">
-    <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <label>Note
-      <textarea name="text" rows="4" required
-                placeholder="Paid the yearly fee today; the next one is due in March"></textarea>
-    </label>
-    <label>For (optional)
-      <input name="about" list="subject-names" maxlength="200" autocomplete="off">
-      <small>The subject this note is about, if you know it.</small>
-    </label>
-    <button type="submit">Add note</button>
-  </form>
-</section>
+<h1>Add to the wiki</h1>
+<form method="post" action="/ingest" enctype="multipart/form-data"
+      hx-post="/ingest" hx-encoding="multipart/form-data"
+      hx-target="#ingest-results" hx-swap="innerHTML" hx-disabled-elt="find button">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label>Files (optional)
+    <input type="file" name="files" multiple accept="{{ accept }}">
+    <small>PDF, JPEG, PNG, HEIC or WebP, up to 50 MB each</small>
+  </label>
+  <label>What happened (optional)
+    <textarea name="text" rows="4"></textarea>
+    <small>What you did, what a receipt says, or how it relates to something earlier</small>
+  </label>
+  <label>For (optional)
+    <input name="about" list="subject-names" maxlength="200" autocomplete="off">
+    <small>The subject this is about, if you know it. Leave blank to let the assistant decide.</small>
+  </label>
+  <button type="submit">Add</button>
+  <span class="htmx-indicator">Uploading…</span>
+</form>
 <datalist id="subject-names">
   {%- for name in subject_names %}<option value="{{ name }}">{% endfor %}
 </datalist>
