@@ -138,8 +138,9 @@ def test_upload_outcomes_rows(web, pdf_bytes):
     ]
     r = web.post("/ingest/files", files=files, data=csrf(web))
     assert r.status_code == 200
-    assert "queued" in r.text and "duplicate" in r.text and "unsupported type" in r.text
-    assert len(state_of(web).db.list_jobs()) == 1
+    # one submission is one item: a bad file rejects all of it
+    assert "doc.docx: unsupported type" in r.text and "queued" not in r.text
+    assert state_of(web).db.list_jobs() == []
 
 
 def test_upload_over_limit_rejected_without_buffering(web, monkeypatch):
@@ -206,8 +207,8 @@ def test_zero_byte_upload_row(web, pdf_bytes):
              ("files", ("inv.pdf", pdf_bytes, "application/pdf"))]
     r = web.post("/ingest/files", files=files, headers=hx(web))
     assert r.status_code == 200
-    assert "empty.pdf" in r.text and "empty file" in r.text and "inv.pdf" in r.text
-    assert len(state_of(web).db.list_jobs()) == 1
+    assert "empty.pdf: empty file" in r.text
+    assert state_of(web).db.list_jobs() == []
 
 
 def test_upload_needs_csrf(web, pdf_bytes):
@@ -220,12 +221,12 @@ def test_note_queues_job(web):
     assert r.status_code == 200
     pid = proposal_id_from(r)
     [job] = state_of(web).db.list_jobs()
-    assert job.kind == "ingest_note" and job.proposal_id == pid
+    assert job.kind == "ingest_item" and job.proposal_id == pid
 
 
 def test_empty_note_rejected(web):
     r = web.post("/ingest/note", data={"text": "   ", **csrf(web)})
-    assert r.status_code == 200 and "empty note" in r.text
+    assert r.status_code == 200 and "Add a file or write what happened" in r.text
     assert state_of(web).db.list_jobs() == []
 
 

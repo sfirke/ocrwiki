@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ocrwiki.ingest import MAX_UPLOAD_BYTES, IngestOutcome, accept_files, accept_note
+from ocrwiki.ingest import MAX_UPLOAD_BYTES, IngestOutcome, accept_item
 from ocrwiki.web.deps import CurrentUser, get_state, render
 
 MAX_FILES_PER_UPLOAD = 200
@@ -93,7 +93,6 @@ async def ingest_files(
     request: Request,
     user: CurrentUser,
     files: Annotated[list[UploadFile], File()] = [],  # noqa: B006 (FastAPI copies it)
-    batch_label: Annotated[str, Form()] = "",
     about: Annotated[str, Form()] = "",
 ) -> Response:
     files = [f for f in files if f.filename or f.size]
@@ -106,10 +105,9 @@ async def ingest_files(
         return _results(request, [], "Upload at most 512 MB at a time; split the files "
                                      "into smaller uploads", 400)
     data = [(f.filename or "upload", await _read_capped(f, MAX_UPLOAD_BYTES)) for f in files]
-    label = batch_label.strip()[:200] or None
 
     def finish() -> Response:  # hashing, staging, sqlite: off the event loop
-        return _results(request, accept_files(get_state(request), data, label, about))
+        return _results(request, [accept_item(get_state(request), data, "", about)])
 
     return await asyncio.to_thread(finish)
 
@@ -119,5 +117,5 @@ def ingest_note(
     request: Request, user: CurrentUser, text: Annotated[str, Form()] = "",
     about: Annotated[str, Form()] = "",
 ) -> Response:
-    outcome = accept_note(get_state(request), text, about)
+    outcome = accept_item(get_state(request), [], text, about)
     return _results(request, [outcome])

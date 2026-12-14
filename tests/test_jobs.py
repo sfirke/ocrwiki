@@ -11,7 +11,7 @@ from ocrwiki.ai.provider import (
     reply_tools,
     tool_use,
 )
-from ocrwiki.ingest import accept_files, accept_note
+from ocrwiki.ingest import accept_item
 from ocrwiki.jobs import JobRunner, run_pending_jobs
 from ocrwiki.proposals.apply import Recovery
 from ocrwiki.proposals.changeset import Changeset
@@ -28,7 +28,7 @@ def agent_script(summary="Planted carrots in the kitchen bed"):
 
 
 def upload(app, pdf_bytes) -> int:
-    [o] = accept_files(app, [("receipt.pdf", pdf_bytes)], None)
+    o = accept_item(app, [("receipt.pdf", pdf_bytes)], "")
     assert o.status == "queued"
     return o.proposal_id
 
@@ -92,14 +92,14 @@ async def test_stop_does_not_wait_for_the_job_in_flight(app, fake_provider, pdf_
     import ocrwiki.jobs as jobs_mod
 
     gate, started = threading.Event(), threading.Event()
-    real = jobs_mod.HANDLERS["ingest"]
+    real = jobs_mod.HANDLERS["ingest_item"]
 
     def slow(run):
         started.set()
         gate.wait(5)
         real(run)
 
-    monkeypatch.setitem(jobs_mod.HANDLERS, "ingest", slow)
+    monkeypatch.setitem(jobs_mod.HANDLERS, "ingest_item", slow)
     fake_provider.script += [FIELDS, *agent_script()]
     pid = upload(app, pdf_bytes)
     runner = JobRunner(app, poll_s=0.01)
@@ -154,7 +154,7 @@ def test_retry_after_agent_failure_reuses_extraction(app, fake_provider, pdf_byt
     fake_provider.calls.clear()
     fake_provider.script += agent_script()
     app.db.update_proposal(pid, status="working", error=None)
-    app.db.enqueue_job("ingest", app.db.list_jobs()[0].payload, pid)
+    app.db.enqueue_job("ingest_item", {}, pid)
     run_pending_jobs(app)
     assert app.db.get_proposal(pid).status == "ready"
     assert [c["method"] for c in fake_provider.calls] == ["chat", "chat"]  # no extract call
@@ -198,7 +198,7 @@ def test_internal_error_fails_job_and_runner_continues(app, fake_provider, pdf_b
     monkeypatch.setattr(jobs_mod, "run_propose", boom)
     fake_provider.script += [FIELDS]
     first = upload(app, pdf_bytes)
-    second = accept_note(app, "Watered the herb bed").proposal_id
+    second = accept_item(app, [], "Watered the herb bed").proposal_id
     fake_provider.script += [reply_text("Nothing to record")]
     assert run_pending_jobs(app) == 2
     p = app.db.get_proposal(first)
@@ -208,7 +208,7 @@ def test_internal_error_fails_job_and_runner_continues(app, fake_provider, pdf_b
 
 def test_note_job(app, fake_provider):
     fake_provider.script += [reply_text("Nothing to record")]
-    pid = accept_note(app, "Watered the herb bed").proposal_id
+    pid = accept_item(app, [], "Watered the herb bed").proposal_id
     run_pending_jobs(app)
     p = app.db.get_proposal(pid)
     assert p.status == "ready" and p.chat == [{"role": "agent", "text": "Nothing to record"}]
@@ -321,7 +321,7 @@ async def test_start_refuses_while_a_job_is_still_running(app):
 
 def test_about_survives_the_job_and_reaches_the_agent(app, fake_provider, pdf_bytes):
     fake_provider.script += [FIELDS, *agent_script()]
-    [o] = accept_files(app, [("r.pdf", pdf_bytes)], None, about="Kitchen bed")
+    o = accept_item(app, [("r.pdf", pdf_bytes)], "", about="Kitchen bed")
     pid = o.proposal_id
     run_pending_jobs(app)
     assert app.db.get_proposal(pid).status == "ready"

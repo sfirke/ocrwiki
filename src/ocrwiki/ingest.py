@@ -1,7 +1,8 @@
-"""The inbox: check uploads, stage them, and queue one ingest job per new document.
+"""The inbox: check one submission (documents, the owner's words, or both), stage its
+files, and queue one ingest job for it.
 
-Every bad input becomes a per-file ``IngestOutcome`` ("rejected" or "duplicate"),
-never an exception and never a job.
+Every bad input becomes a "rejected" ``IngestOutcome``, never an exception and never a
+job.
 """
 
 from __future__ import annotations
@@ -24,12 +25,15 @@ from ocrwiki.state import AppState
 log = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_ITEM_FILES = 20
+MAX_ITEM_BYTES = 200 * 1024 * 1024
 MAX_TITLE_CHARS = 200
 UNSUPPORTED = "unsupported type (PDF, JPEG, PNG, HEIC or WebP)"
 
 # one upload at a time per process: the duplicate check and the proposal it leads to
 # must not interleave with another upload of the same file
 _accept_lock = threading.Lock()
+OPEN_STATUSES = ("working", "ready", "failed")
 
 
 @dataclass(frozen=True)
@@ -47,9 +51,12 @@ def _one_line(text: str, fallback: str) -> str:
     return text[:MAX_TITLE_CHARS].strip() or fallback
 
 
-def clean_about(text: str | None) -> str | None:
-    """The uploader's "for" hint on one line, whitespace collapsed; None when blank."""
+def clean_line(text: str | None) -> str | None:
+    """``text`` on one line, whitespace collapsed and capped; None when blank."""
     return _one_line(" ".join((text or "").split()), "") or None
+
+
+clean_about = clean_line
 
 
 def clean_title(name: str) -> str:
@@ -72,92 +79,86 @@ def _stage(staging: Path, name: str, data: bytes) -> None:
         raise
 
 
-def _known(app: AppState, h: str) -> str | None:
-    """Where a document with this hash already is: a committed raw file or an open
-    proposal."""
-    committed = sorted((app.ctx.root / "raw").glob(f"{h}.*"))
-    if committed:
-        return f"raw/{committed[0].name}"
-    p = app.db.find_open_proposal(f"sha256:{h}")
-    return f"proposal {p.id}" if p is not None else None
+def _open_hashes(app: AppState) -> dict[str, int]:
+    """Hash -> id of the oldest open proposal holding that document."""
+    found: dict[str, int] = {}
+    for status in OPEN_STATUSES:
+        for p in app.db.list_proposals(status):
+            for r in Changeset.model_validate_json(p.changeset_json).raw:
+                if r.hash not in found or p.id < found[r.hash]:
+                    found[r.hash] = p.id
+    return found
 
 
-def accept_files(
-    app: AppState, files: list[tuple[str, bytes]], batch_label: str | None,
-    about: str | None = None,
-) -> list[IngestOutcome]:
-    about = clean_about(about)
+def _reject(message: str, title: str = "Ingest", existing: str | None = None) -> IngestOutcome:
+    return IngestOutcome(title, "rejected", message, None, existing)
+
+
+def accept_item(
+    app: AppState, files: list[tuple[str, bytes]], text: str, about: str | None = None,
+) -> IngestOutcome:
+    """One submission (files, text, or both) becomes one proposal and one job."""
+    text = text.strip()
+    if not files and not text:
+        return _reject("Add a file or write what happened")
+    if len(files) > MAX_ITEM_FILES:
+        return _reject(f"At most {MAX_ITEM_FILES} files in one item")
+    if sum(len(d) for _, d in files) + len(text.encode("utf-8")) > MAX_ITEM_BYTES:
+        return _reject(f"At most {MAX_ITEM_BYTES // 2**20} MB in one item")
     with _accept_lock:
-        outcomes: list[IngestOutcome | None] = []
-        accepted: list[tuple[int, str, RawFile]] = []  # (index, title, raw)
-        seen: dict[str, str] = {}
+        open_hashes = _open_hashes(app)
+        raws: list[RawFile] = []
+        payloads: list[bytes] = []
         for name, data in files:
-            title = clean_title(name)
-
-            def done(status, message, existing=None, title=title):
-                outcomes.append(IngestOutcome(title, status, message, None, existing))
-
+            label = clean_title(name)
             if not data:
-                done("rejected", "empty file")
-                continue
+                return _reject(f"{label}: empty file")
             if len(data) > MAX_UPLOAD_BYTES:
-                done("rejected", "larger than 50 MB")
-                continue
+                return _reject(f"{label}: larger than 50 MB")
             ext = sniff(data)
             if ext is None:
-                done("rejected", UNSUPPORTED)
-                continue
+                return _reject(f"{label}: {UNSUPPORTED}")
             h = hashlib.sha256(data).hexdigest()
-            existing = seen.get(h) or _known(app, h)
-            if existing is not None:
-                done("duplicate", f"already uploaded ({existing})", existing)
-                continue
-            raw = RawFile(hash=h, ext=ext, staged_name=f"{h}.{ext}")
-            try:
-                _stage(app.settings.staging_dir, raw.staged_name, data)
-            except OSError:
-                log.exception("could not stage upload %r", title)
-                done("rejected", "could not store the file")
-                continue
-            seen[h] = f"{title}, earlier in this upload"
-            accepted.append((len(outcomes), title, raw))
-            outcomes.append(None)
+            if any(r.hash == h for r in raws):
+                continue  # the same bytes twice: kept once
+            committed = sorted((app.ctx.root / "raw").glob(f"{h}.*"))
+            if committed:
+                where = f"raw/{committed[0].name}"
+                return _reject(f"{label} is already filed ({where}). To add to it, "
+                               "submit only what happened.", existing=where)
+            if h in open_hashes:
+                where = f"proposal {open_hashes[h]}"
+                return _reject(f"{label} is already in {where}. Reject that proposal, "
+                               "then submit again with your text.", existing=where)
+            raws.append(RawFile(hash=h, ext=ext, staged_name=f"{h}.{ext}", name=label))
+            payloads.append(data)
 
-        if accepted:
-            try:
-                _create_proposals(app, accepted, batch_label, about, outcomes)
-            except BaseException:
-                for _, _, raw in accepted:  # no proposal points at them
-                    (app.settings.staging_dir / raw.staged_name).unlink(missing_ok=True)
-                raise
-        return [o for o in outcomes if o is not None]
+        staged: list[RawFile] = []
 
+        def unstage() -> None:  # no proposal points at them
+            for raw in staged:
+                (app.settings.staging_dir / raw.staged_name).unlink(missing_ok=True)
 
-def _create_proposals(app: AppState, accepted: list[tuple[int, str, RawFile]],
-                      batch_label: str | None, about: str | None,
-                      outcomes: list[IngestOutcome | None]) -> None:
-    """One transaction: the batch (for more than one file), proposals and jobs."""
-    with app.db.transaction():
-        batch_id = app.db.create_batch(batch_label) if len(accepted) > 1 else None
-        for i, title, raw in accepted:
-            cs = Changeset(raw=[raw], about=about)
-            p = app.db.create_proposal(title, raw.ref, batch_id=batch_id,
-                                       changeset_json=cs.model_dump_json())
-            app.db.enqueue_job("ingest", {"hash": raw.hash, "ext": raw.ext},
-                               p.id, batch_id)
-            outcomes[i] = IngestOutcome(title, "queued", "queued", p.id)
-
-
-def accept_note(app: AppState, text: str, about: str | None = None) -> IngestOutcome:
-    text = text.strip()
-    if not text:
-        return IngestOutcome("note", "rejected", "empty note")
-    if len(text.encode("utf-8")) > MAX_UPLOAD_BYTES:
-        return IngestOutcome("note", "rejected", "larger than 50 MB")
-    title = _one_line("Note: " + text.splitlines()[0], "Note")
-    note = NoteFile(id=new_ulid(), text=text)
-    with _accept_lock, app.db.transaction():
-        cs = Changeset(notes=[note], about=clean_about(about))
-        p = app.db.create_proposal(title, note.ref, changeset_json=cs.model_dump_json())
-        app.db.enqueue_job("ingest_note", {"note_id": note.id}, p.id)
-    return IngestOutcome(title, "queued", "queued", p.id)
+        try:
+            for raw, data in zip(raws, payloads, strict=True):
+                try:
+                    _stage(app.settings.staging_dir, raw.staged_name, data)
+                except OSError:
+                    log.exception("could not stage upload %r", raw.name)
+                    unstage()
+                    return _reject(f"{raw.name}: could not store the file")
+                staged.append(raw)
+            notes = [NoteFile(id=new_ulid(), text=text)] if text else []
+            if text:
+                title = _one_line(text.splitlines()[0], "Note")
+            else:
+                title = raws[0].name + (f" and {len(raws) - 1} more" if len(raws) > 1 else "")
+            source_ref = raws[0].ref if raws else notes[0].ref
+            cs = Changeset(raw=raws, notes=notes, about=clean_line(about))
+            with app.db.transaction():
+                p = app.db.create_proposal(title, source_ref, changeset_json=cs.model_dump_json())
+                app.db.enqueue_job("ingest_item", {}, p.id)
+        except BaseException:
+            unstage()
+            raise
+        return IngestOutcome(title, "queued", "queued", p.id)

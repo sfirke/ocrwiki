@@ -109,9 +109,9 @@ def _save_outcome(run: JobRun, cs: Changeset, outcome: AgentOutcome) -> None:
         run.app.db.finish_job(run.job.id)
 
 
-def _ingest(run: JobRun) -> None:
-    app, payload = run.app, run.job.payload or {}
-    h = payload.get("hash")
+def _ingest(run: JobRun, h: str | None = None) -> None:
+    app = run.app
+    h = h or (run.job.payload or {}).get("hash")
     cs = run.changeset()
     raw = next((r for r in cs.raw if r.hash == h), None)
     if raw is None:
@@ -133,9 +133,9 @@ def _ingest(run: JobRun) -> None:
     _save_outcome(run, tctx.cs, outcome)
 
 
-def _ingest_note(run: JobRun) -> None:
+def _ingest_note(run: JobRun, note_id: str | None = None) -> None:
     cs = run.changeset()
-    note_id = (run.job.payload or {}).get("note_id")
+    note_id = note_id or (run.job.payload or {}).get("note_id")
     note = next((n for n in cs.notes if n.id == note_id), None)
     if note is None:
         raise JobError(f"the proposal has no note {note_id}")
@@ -145,7 +145,20 @@ def _ingest_note(run: JobRun) -> None:
     _save_outcome(run, tctx.cs, outcome)
 
 
+def _ingest_item(run: JobRun) -> None:
+    """Temporary bridge until the one-run handler replaces ``_ingest``/``_ingest_note``:
+    the first document, else the first note, read from the changeset."""
+    cs = run.changeset()
+    if cs.raw:
+        _ingest(run, cs.raw[0].hash)
+    elif cs.notes:
+        _ingest_note(run, cs.notes[0].id)
+    else:
+        raise JobError("the proposal has no document or note")
+
+
 HANDLERS: dict[str, Callable[[JobRun], None]] = {
+    "ingest_item": _ingest_item,
     "ingest": _ingest,
     "ingest_note": _ingest_note,
 }
