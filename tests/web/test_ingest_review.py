@@ -8,6 +8,7 @@ import re
 import subprocess
 
 import pytest
+from helpers import PNG
 
 from ocrwiki.ai.provider import ModelUnavailable, reply_tools, tool_use
 from ocrwiki.jobs import run_pending_jobs
@@ -763,7 +764,7 @@ def test_heic_source_is_a_link_not_an_img(web, pending_proposal):
     page = web.get(f"/review/{pending_proposal}").text
     raw = f"/files/staged/{cs.raw[0].hash}"
     assert f'<img src="{raw}"' not in page
-    assert f'<a href="{raw}">Open the uploaded HEIC</a>' in page
+    assert f'<a href="{raw}">Open inv.pdf</a>' in page
 
 
 def test_ingest_forms_offer_about_with_subject_names(web, ready_proposal):
@@ -787,3 +788,111 @@ def test_upload_and_note_store_about_and_review_shows_it(web, pdf_bytes):
     cs = Changeset.model_validate_json(
         state_of(web).db.get_proposal(proposal_id_from(r)).changeset_json)
     assert cs.about == "Home"
+
+
+# -- items: every file and the unreadable-file decision ---------------------------------
+def _submit(web, files, text=""):
+    r = web.post("/ingest", files=[("files", (n, d, m)) for n, d, m in files],
+                 data={"text": text, **csrf(web)})
+    assert r.status_code == 200, r.text
+    return proposal_id_from(r)
+
+
+@pytest.fixture
+def unreadable_item(web, pdf_bytes, run_jobs, fake_provider) -> int:
+    """inv.pdf (readable) and bad.png (not) with a note: failed, waiting for a decision."""
+    fake_provider.script += [FIELDS]
+    pid = _submit(web, [("inv.pdf", pdf_bytes, "application/pdf"),
+                        ("bad.png", PNG, "image/png")], "Spring visit")
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    return pid
+
+
+def _queued(web):
+    return [j for j in state_of(web).db.list_jobs() if j.status == "queued"]
+
+
+def test_review_lists_every_file_and_the_note(web, pdf_bytes, run_jobs, fake_provider):
+    other = pdf_bytes + b"\n% second\n"
+    fake_provider.script += [FIELDS, FIELDS, *agent_script()]
+    pid = _submit(web, [("a.pdf", pdf_bytes, "application/pdf"),
+                        ("b.pdf", other, "application/pdf")], "Both came with the quote")
+    assert run_jobs() == 1
+    page = web.get(f"/review/{pid}").text
+    cs = cs_of(web, pid)
+    assert len(cs.raw) == 2
+    for r in cs.raw:
+        assert f'href="/files/staged/{r.hash}"' in page
+    assert "a.pdf" in page and "b.pdf" in page
+    assert "Your note" in page and "Both came with the quote" in page
+
+
+def test_unreadable_file_offers_proceed(web, unreadable_item):
+    page = web.get(f"/review/{unreadable_item}").text
+    assert "bad.png could not be read" in page
+    assert f'action="/review/{unreadable_item}/proceed"' in page
+    assert "Proceed without it" in page
+    assert f'action="/review/{unreadable_item}/retry"' not in page
+    assert "Add to what happened" in page
+
+
+def test_proceed_drops_the_file_appends_text_and_requeues(
+        web, unreadable_item, run_jobs, fake_provider):
+    cs = cs_of(web, unreadable_item)
+    bad = next(r for r in cs.raw if r.name == "bad.png")
+    staged = state_of(web).settings.staging_dir / bad.staged_name
+    assert staged.exists()
+    r = web.post(f"/review/{unreadable_item}/proceed",
+                 data={"text": "It was the parts list", **csrf(web)}, follow_redirects=False)
+    assert r.status_code == 303
+    cs = cs_of(web, unreadable_item)
+    assert [x.name for x in cs.raw] == ["inv.pdf"]
+    assert cs.unreadable == []
+    assert not staged.exists()
+    assert cs.notes[0].text == "Spring visit\n\nIt was the parts list"
+    p = state_of(web).db.get_proposal(unreadable_item)
+    assert p.status == "working" and p.error is None
+    assert [(j.kind, j.payload, j.proposal_id) for j in _queued(web)] == [
+        ("ingest_item", {}, unreadable_item)]
+    fake_provider.script += agent_script()
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(unreadable_item).status == "ready"
+
+
+def test_proceed_with_nothing_left_is_refused(web, run_jobs):
+    pid = _submit(web, [("bad.png", PNG, "image/png")])
+    assert run_jobs() == 1
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    r = web.post(f"/review/{pid}/proceed", data={"text": "  ", **csrf(web)})
+    assert r.status_code == 409
+    assert "Write what happened first" in r.text
+    assert state_of(web).db.get_proposal(pid).status == "failed"
+    assert cs_of(web, pid).raw
+    r = web.post(f"/review/{pid}/proceed",
+                 data={"text": "Receipt for 2 bags of mulch", **csrf(web)},
+                 follow_redirects=False)
+    assert r.status_code == 303
+    p = state_of(web).db.get_proposal(pid)
+    cs = cs_of(web, pid)
+    assert cs.raw == [] and cs.notes[0].text == "Receipt for 2 bags of mulch"
+    assert p.source_ref == cs.notes[0].ref
+
+
+def test_proceed_twice(web, unreadable_item):
+    first = web.post(f"/review/{unreadable_item}/proceed",
+                     data={"text": "", **csrf(web)}, follow_redirects=False)
+    assert first.status_code == 303
+    second = web.post(f"/review/{unreadable_item}/proceed",
+                      data={"text": "", **csrf(web)}, follow_redirects=False)
+    assert second.status_code == 303  # a plain post goes back to the proposal
+    assert len(_queued(web)) == 1
+    assert cs_of(web, unreadable_item).notes[0].text == "Spring visit"
+
+
+def test_retry_with_nothing_to_file_says_so(web, pdf_bytes):
+    pid = _submit(web, [("inv.pdf", pdf_bytes, "application/pdf")])
+    state_of(web).db.update_proposal(pid, status="failed", changeset_json="{}")
+    r = web.post(f"/review/{pid}/retry", data=csrf(web))
+    assert r.status_code == 409
+    assert "Nothing to file" in r.text

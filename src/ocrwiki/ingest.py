@@ -163,3 +163,43 @@ def accept_item(
             unstage()
             raise
         return IngestOutcome(title, "queued", "queued", p.id)
+
+
+def proceed_item(app: AppState, pid: int, text: str) -> str | None:
+    """Go on without the files that could not be read, adding ``text`` to the note.
+
+    None on success, otherwise the reason it was refused. The caller holds the
+    proposal's lock; this takes the accept lock (after it, always in that order) so it
+    can't interleave with an upload's duplicate check.
+    """
+    text = text.strip()
+    with _accept_lock:
+        p = app.db.get_proposal(pid)
+        if p is None:
+            return "No such proposal"
+        cs = Changeset.model_validate_json(p.changeset_json or "{}")
+        if not cs.unreadable:
+            return "Nothing in this proposal is waiting for a decision"
+        bad = {u.hash for u in cs.unreadable}
+        dropped = [r for r in cs.raw if r.hash in bad]
+        raw = [r for r in cs.raw if r.hash not in bad]
+        notes = list(cs.notes)
+        if text:
+            if notes:
+                notes[0] = notes[0].model_copy(update={"text": f"{notes[0].text}\n\n{text}"})
+            else:
+                notes = [NoteFile(id=new_ulid(), text=text)]
+        if not raw and not notes:
+            return "Write what happened first"
+        cs = cs.model_copy(update={"raw": raw, "notes": notes, "unreadable": []})
+        source_ref = raw[0].ref if raw else notes[0].ref
+        with app.db.transaction():
+            app.db.update_proposal(pid, status="working", error=None, source_ref=source_ref,
+                                   changeset_json=cs.model_dump_json())
+            app.db.enqueue_job("ingest_item", {}, pid, p.batch_id)
+        for r in dropped:  # after the commit: a failure leaves a stray file only
+            try:
+                (app.settings.staging_dir / r.staged_name).unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not delete staged file %s", r.staged_name, exc_info=True)
+    return None

@@ -30,6 +30,25 @@
       <button type="submit" name="action" value="reject">Reject</button>
     </form>
   </div>
+  {% elif p.status == "failed" and source.files | selectattr("unreadable") | list %}
+  <section class="unreadable">
+    {% for f in source.files if f.unreadable %}
+    <p class="error">{{ f.name }} could not be read ({{ f.unreadable }})</p>
+    {% endfor %}
+    <form method="post" action="/review/{{ p.id }}/proceed">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Add to what happened (optional)
+        <textarea name="text" rows="3"></textarea>
+      </label>
+      <div class="actions">
+        <button type="submit">Proceed without it</button>
+      </div>
+    </form>
+    <form method="post" action="/review/{{ p.id }}/reject">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Reject</button>
+    </form>
+  </section>
   {% elif p.status == "failed" %}
   <p class="error">{{ p.error }}</p>
   <div class="actions">
