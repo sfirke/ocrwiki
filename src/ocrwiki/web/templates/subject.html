@@ -2,7 +2,7 @@
 {% block title %}{{ subject.name }} · ocrwiki{% endblock %}
 {% block content %}
 {% set notice = flash_message(request) %}
-{% if notice %}<p class="banner" role="status">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
 <nav aria-label="breadcrumb">
   <ul>
     <li><a href="/subjects">Subjects</a></li>
@@ -10,7 +10,7 @@
   </ul>
 </nav>
 <h1>{{ subject.name }}</h1>
-<p><small>{{ subject.type }}{% if subject.aliases %} · also: {{ subject.aliases | join(", ") }}{% endif %}</small></p>
+<p><small class="fact">{{ subject.type }}{% if subject.aliases %} · also: {{ subject.aliases | join(", ") }}{% endif %}</small></p>
 {% if fields %}
 <table>
   <tbody>
@@ -19,7 +19,7 @@
 </table>
 {% endif %}
 {% if body is not none %}
-<article class="wiki-page">{{ body }}</article>
+<article class="wiki-page subject-page">{{ body }}</article>
 {% else %}
 <p>This subject has no page yet.</p>
 {% endif %}
@@ -30,16 +30,16 @@
   <tbody>
     {% for e, sources in events %}
     <tr>
-      <td>{{ e.date.isoformat() }}</td>
+      <td class="fact">{{ e.date.isoformat() }}</td>
       <td>{{ e.kind }}</td>
       <td>{{ e.summary }}</td>
-      <td>{% for ref, url in sources %}{% if url %}<a href="{{ url }}">{{ ref[:14] }}</a>{% else %}{{ ref }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% for ref, url in sources %}{% if url %}<a class="fact" href="{{ url }}">{{ ref[:14] }}</a>{% else %}<span class="fact">{{ ref }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p>No events recorded.</p>
+<p>No events recorded yet.</p>
 {% endif %}
 {% include "_history.html" %}
 {% endblock %}

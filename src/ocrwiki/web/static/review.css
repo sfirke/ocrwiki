@@ -1,60 +1,86 @@
-/* Ingest and Review screens (on top of Pico classless and app.css) */
-
-.flash {
-  padding: 0.5rem 1rem;
-  border-left: 0.25rem solid #2e7d32;
-  background: rgba(46, 125, 50, 0.08);
-}
-
-.field-error {
-  display: block;
-  color: #c62828;
-}
-
-[aria-invalid="true"] {
-  border-color: #c62828;
-}
+/* Ingest and Review screens, on top of app.css. See docs/style.md. */
 
 .preview {
   max-width: 100%;
   max-height: 24rem;
+  border: 1px solid var(--rule);
 }
 
 .inline,
-.subject-forms form,
 .actions form,
 .row-actions form {
   display: inline-block;
   margin: 0 0.5rem 0.5rem 0;
 }
 
-.row-actions button {
-  padding: 0.25rem 0.5rem;
-  margin: 0;
-}
+.row-actions { white-space: nowrap; }
+.row-actions button { padding: 0.25rem 0.5rem; margin: 0; }
 
-.undecided {
-  color: #b26a00;
-}
+/* Accept, rename or match: one row of small forms, buttons on the field line. */
+.subject-forms { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1.5rem; }
+.subject-forms form { display: flex; align-items: flex-end; gap: 0.5rem; margin: 0; }
+.subject-forms label { margin: 0; }
 
-.diff {
-  white-space: pre-wrap;
-  font-size: 0.85rem;
-}
+/* Inline event edits: table cells are already ruled, so fields are bare. */
+table.events input, table.events select { margin: 0; min-width: 6rem; }
+table.events td:nth-child(3) { width: 40%; }
 
-.diff .add {
-  background: rgba(46, 125, 50, 0.15);
-}
+.undecided { color: var(--stamp); font-family: var(--mono); font-size: 0.85rem; }
+.decided { font-family: var(--mono); font-size: 0.85rem; }
 
-.diff .del {
-  background: rgba(198, 40, 40, 0.15);
+/* A new subject waiting on a decision. */
+.new-subject {
+  border-top: 1px solid var(--ink);
+  padding: 0.75rem 0 0.25rem;
+  margin-bottom: 1rem;
 }
+.new-subject header { margin-bottom: 0.5rem; }
+.new-subject header p { margin: 0.25rem 0 0; }
 
+/* A page diff, marked up like a proofread page. */
+.page-diff { margin: 1rem 0 1.5rem; }
+.page-diff header { font-family: var(--mono); font-size: 0.85rem; margin-bottom: 0.25rem; }
+
+.diff { white-space: pre-wrap; font-size: 0.82rem; }
+.diff .add { background: #dfe8d6; }
+.diff .del { color: var(--stamp); text-decoration: line-through; }
 .diff .hunk,
-.diff .file {
-  color: #6a6a6a;
+.diff .file { color: var(--ink-faded); }
+
+.check-errors li { color: var(--stamp); }
+
+/* -- the proposal as a carbon copy -------------------------------------- */
+
+/* Until it is filed, a proposal is the canary copy. Approved, it is the white record. */
+.sheet {
+  margin: 1rem -1.25rem 0;
+  padding: 0.25rem 1.25rem 1.25rem;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+.sheet-ready, .sheet-working, .sheet-failed { background: var(--canary); }
+.sheet-approved, .sheet-kept { background: var(--paper-white); }
+.sheet h1 { margin-top: 1rem; }
+.sheet input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) { background: transparent; }
+
+/* What came in: files, the owner's note, the summary */
+.source { margin-bottom: 1.5rem; }
+.source .file { padding: 0.5rem 0; border-bottom: 1px solid var(--rule); }
+.source .file p { margin: 0.25rem 0; }
+.source .warnings { color: var(--stamp); font-family: var(--mono); font-size: 0.82rem; margin: 0.25rem 0; }
+.note {
+  margin: 0.25rem 0 1rem;
+  padding: 0.25rem 0 0.25rem 1rem;
+  border-left: 1px solid var(--ink);
+  font-style: italic;
+  white-space: pre-wrap;
 }
 
-.check-errors li {
-  color: #c62828;
-}
+.actions { margin-top: 1.25rem; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
+.unreadable { margin-top: 1.25rem; }
+.unreadable form { display: block; margin-bottom: 0.75rem; }
+.unreadable form + form { display: inline-block; margin-right: 0.5rem; }
+
+/* Ingest results: what happened to each thing added */
+.results .outcome-rejected td { color: var(--stamp); }
+.htmx-indicator { font-family: var(--mono); font-size: 0.8rem; margin-left: 0.75rem; }

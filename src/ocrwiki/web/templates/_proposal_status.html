@@ -67,8 +67,8 @@
     </form>
   </div>
   {% elif p.status == "working" %}
-  <p>The assistant is still working on this proposal; <a href="/review/{{ p.id }}">reload</a> in a moment.</p>
+  <p>Still reading the documents. <a href="/review/{{ p.id }}">Reload</a> in a moment.</p>
   {% else %}
-  <p>This proposal was {{ p.status }}{% if p.commit_sha %} as commit {{ p.commit_sha[:7] }}{% endif %}.</p>
+  <p>This proposal was {{ p.status }}{% if p.commit_sha %} as commit <span class="fact">{{ p.commit_sha[:7] }}</span>{% endif %}.</p>
   {% endif %}
 </div>
