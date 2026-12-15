@@ -452,3 +452,14 @@ def test_rename_keeps_stored_fields_that_no_longer_fit(web):
     s = _subject(web, "house")
     assert s.name == "Old house"
     assert s.fields["year_built"] == "circa 1950" and s.fields["address"] == 40
+
+
+def test_topic_saves_show_saved_notice(web):
+    text, base = open_form(web, "/edit/topic/heating")
+    r = post(web, "/edit/topic/heating", content=text + "\nMore.\n", base_sha256=base)
+    assert "Saved as" in web.get(r.headers["location"]).text
+    r = post(web, "/new/topic", title="Gutters", body="x")
+    assert "Saved as" in web.get(r.headers["location"]).text
+    confirm = web.get("/delete/topic/gutters")
+    r = post(web, "/delete/topic/gutters", base_sha256=field(confirm.text, "base_sha256"))
+    assert "Saved as" in web.get(r.headers["location"]).text

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Subjects · ocrwiki{% endblock %}
 {% block content %}
+{% include "_flash.html" %}
 <h1>Subjects</h1>
 <form method="get" action="/subjects" role="search">
   <input type="search" name="q" value="{{ q }}" placeholder="Filter subjects" aria-label="Filter subjects"
