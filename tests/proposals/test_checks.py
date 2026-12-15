@@ -5,7 +5,8 @@ import pytest
 from helpers import make_event
 from repoutil import RAW_REF, H, subject_page
 
-from ocrwiki.core.model import Subject, dump_event, event_path, new_ulid
+from ocrwiki.core.model import Subject, dump_event, event_path, new_ulid, subject_sha256
+from ocrwiki.core.registry import Registry
 from ocrwiki.proposals.changeset import (
     Changeset,
     Extracted,
@@ -554,3 +555,155 @@ def test_planned_tree_drops_removed_page(make_repo, registry, builtin_packs):
     tree = planned_tree(root, Changeset(removed_pages=[gone]), registry, builtin_packs)
     assert "wiki/topics/old.md" not in tree
     assert "wiki/car.md" in tree
+
+
+def _upd(registry, sid, **kw):
+    return registry.get(sid).model_copy(update=kw)
+
+
+def _errs(root, cs, registry, packs, code):
+    return [e for e in run_checks(root, cs, registry, packs) if e.code == code]
+
+
+def test_invalid_subject_update_of_unknown_id(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    ghost = Subject(id="ghost", type="vehicle.vehicle", name="Ghost")
+    errs = _errs(root, Changeset(subject_updates=[ghost]), registry, builtin_packs,
+                 "invalid_subject")
+    assert errs and "ghost" in errs[0].message
+
+
+@pytest.mark.parametrize("change", [{"type": "vehicle.shop"}, {"parent": "home"}])
+def test_invalid_subject_update_changes_type_or_parent(make_repo, registry, builtin_packs,
+                                                       change):
+    root = make_repo(subjects=registry.subjects)
+    cs = Changeset(subject_updates=[_upd(registry, "car", **change)])
+    assert _errs(root, cs, registry, builtin_packs, "invalid_subject")
+
+
+def test_invalid_subject_update_with_bad_fields(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    cs = Changeset(subject_updates=[_upd(registry, "home", fields={"year_built": "old"})])
+    assert _errs(root, cs, registry, builtin_packs, "invalid_subject")
+
+
+def test_archive_only_update_skips_field_validation(make_repo, builtin_packs):
+    home = Subject(id="home", type="home.property", name="Home", fields={"year_built": "old"})
+    reg = Registry([home])
+    root = make_repo(subjects=reg.subjects)
+    cs = Changeset(subject_updates=[home.model_copy(update={"archived": True,
+                                                            "name": "Old home"})])
+    assert run_checks(root, cs, reg, builtin_packs) == []
+
+
+def test_invalid_subject_two_updates_one_id(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    cs = Changeset(subject_updates=[_upd(registry, "car", name="A"),
+                                    _upd(registry, "car", name="B")])
+    assert _errs(root, cs, registry, builtin_packs, "invalid_subject")
+
+
+def test_invalid_subject_update_id_is_a_new_subject(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    cs = Changeset(subject_updates=[_upd(registry, "car", name="A")],
+                   new_subjects=[NewSubject(subject=Subject(id="car", type="vehicle.vehicle",
+                                                            name="Car"), decision="accept")])
+    assert any("car" in e.message for e in
+               _errs(root, cs, registry, builtin_packs, "invalid_subject"))
+
+
+def test_stale_event_base(make_repo, registry, builtin_packs):
+    ev = oil_change()
+    root = make_repo(subjects=registry.subjects, events=[ev], raw=[f"{H}.pdf"])
+    changed = ev.model_copy(update={"summary": "Oil and filter"})
+    good = sha(dump_event(ev))
+    assert run_checks(root, Changeset(events=[changed], event_bases={ev.id: good}),
+                      registry, builtin_packs) == []
+    errs = _errs(root, Changeset(events=[changed], event_bases={ev.id: "0" * 64}),
+                 registry, builtin_packs, "stale")
+    assert [e.path for e in errs] == [event_path(ev.id)]
+
+
+def test_stale_event_base_of_missing_event(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    ev = oil_change()
+    cs = Changeset(removed_events=[ev.id], event_bases={ev.id: "0" * 64})
+    assert _errs(root, cs, registry, builtin_packs, "stale")
+
+
+def test_stale_subject_base(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    upd = _upd(registry, "car", name="Old car")
+    ok = Changeset(subject_updates=[upd],
+                   subject_bases={"car": subject_sha256(registry.get("car"))})
+    assert run_checks(root, ok, registry, builtin_packs) == []
+    bad = Changeset(subject_updates=[upd], subject_bases={"car": "0" * 64})
+    errs = _errs(root, bad, registry, builtin_packs, "stale")
+    assert [e.path for e in errs] == ["subjects/subjects.yaml"]
+
+
+def _topic_repo(make_repo, registry, extra=None):
+    pages = {"wiki/topics/old.md": "# Old\n",
+             **{registry.page_path(s.id): subject_page(s.name) for s in registry.subjects},
+             **(extra or {})}
+    return make_repo(subjects=registry.subjects, pages=pages)
+
+
+def test_stale_removed_page(make_repo, registry, builtin_packs):
+    root = _topic_repo(make_repo, registry)
+    good = PageRemoval(path="wiki/topics/old.md", base_sha256=sha("# Old\n"))
+    assert run_checks(root, Changeset(removed_pages=[good]), registry, builtin_packs) == []
+    changed = PageRemoval(path="wiki/topics/old.md", base_sha256="0" * 64)
+    assert _errs(root, Changeset(removed_pages=[changed]), registry, builtin_packs, "stale")
+    missing = PageRemoval(path="wiki/topics/nope.md", base_sha256="0" * 64)
+    assert _errs(root, Changeset(removed_pages=[missing]), registry, builtin_packs, "stale")
+
+
+def test_page_count_removed_page_outside_topics(make_repo, registry, builtin_packs):
+    root = _topic_repo(make_repo, registry)
+    rp = PageRemoval(path="wiki/car.md", base_sha256=sha((root / "wiki/car.md").read_text()))
+    assert _errs(root, Changeset(removed_pages=[rp]), registry, builtin_packs, "page_count")
+
+
+def test_page_count_removed_page_also_edited(make_repo, registry, builtin_packs):
+    root = _topic_repo(make_repo, registry)
+    rp = PageRemoval(path="wiki/topics/old.md", base_sha256=sha("# Old\n"))
+    cs = Changeset(removed_pages=[rp], page_edits=[edit(root, "wiki/topics/old.md", "# New\n")])
+    assert _errs(root, cs, registry, builtin_packs, "page_count")
+
+
+def test_broken_link_to_removed_page(make_repo, registry, builtin_packs):
+    car = subject_page("Car", "See [old](topics/old.md).")
+    root = _topic_repo(make_repo, registry, {"wiki/car.md": car})
+    rp = PageRemoval(path="wiki/topics/old.md", base_sha256=sha("# Old\n"))
+    errs = _errs(root, Changeset(removed_pages=[rp]), registry, builtin_packs, "broken_link")
+    assert [e.path for e in errs] == ["wiki/car.md"]
+    assert "wiki/topics/old.md" in errs[0].message and "deletes" in errs[0].message
+
+
+def test_archived_parent_for_committed_child(make_repo, registry_with_furnace, builtin_packs):
+    reg = registry_with_furnace
+    root = make_repo(subjects=reg.subjects)
+    cs = Changeset(subject_updates=[_upd(reg, "home", archived=True)])
+    errs = _errs(root, cs, reg, builtin_packs, "archived_parent")
+    assert errs and "furnace" in errs[0].message
+    both = Changeset(subject_updates=[_upd(reg, "home", archived=True),
+                                      _upd(reg, "furnace", archived=True,
+                                           archived_with="home")])
+    assert run_checks(root, both, reg, builtin_packs) == []
+
+
+def test_archived_parent_for_new_subject(make_repo, registry, builtin_packs):
+    reg = Registry([_upd(registry, "home", archived=True) if s.id == "home" else s
+                    for s in registry.subjects])
+    root = make_repo(subjects=reg.subjects)
+    new = Subject(id="boiler", type="home.appliance", name="Boiler", parent="home")
+    cs = Changeset(new_subjects=[NewSubject(subject=new, decision="accept")])
+    assert _errs(root, cs, reg, builtin_packs, "archived_parent")
+
+
+def test_removal_ignores_old_broken_links_elsewhere(make_repo, registry, builtin_packs):
+    home = subject_page("Home", "See [gone](topics/never-existed.md).")
+    root = _topic_repo(make_repo, registry, {"wiki/home.md": home})
+    rp = PageRemoval(path="wiki/topics/old.md", base_sha256=sha("# Old\n"))
+    assert run_checks(root, Changeset(removed_pages=[rp]), registry, builtin_packs) == []

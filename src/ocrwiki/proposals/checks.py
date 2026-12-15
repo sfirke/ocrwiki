@@ -14,7 +14,14 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from ocrwiki.core.model import Event, Subject, dump_event, event_path, load_event
+from ocrwiki.core.model import (
+    Event,
+    Subject,
+    dump_event,
+    event_path,
+    load_event,
+    subject_sha256,
+)
 from ocrwiki.core.registry import Registry
 from ocrwiki.packs.loader import PackSet
 from ocrwiki.proposals.changeset import Changeset, build_registry, extracted_files
@@ -307,6 +314,81 @@ def _section_edited(path: str, current: str | None, edited: str,
     return []
 
 
+def _file_sha256(root: Path, rel: str) -> str | None:
+    f = root / rel
+    if not f.is_file():
+        return None
+    return hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def _subject_update_errors(registry: Registry, cs: Changeset,
+                           packs: PackSet, reg: Registry) -> list[CheckError]:
+    errors: list[CheckError] = []
+
+    def err(sid: str, msg: str) -> None:
+        errors.append(CheckError(code="invalid_subject", path=SUBJECTS_PATH,
+                                 message=f"subject update {sid!r}: {msg}"))
+
+    new_ids = {ns.subject.id for ns in cs.new_subjects}
+    seen: set[str] = set()
+    for s in cs.subject_updates:
+        if s.id in seen:
+            err(s.id, "the subject is updated more than once; merge the updates into one")
+        seen.add(s.id)
+        if s.id in new_ids:
+            err(s.id, "it is also proposed as a new subject")
+        old = registry.get(s.id)
+        if old is None:
+            err(s.id, "no such subject in the registry")
+            continue
+        for key in ("type", "parent"):
+            if getattr(s, key) != getattr(old, key):
+                err(s.id, f"{key} cannot change (was {getattr(old, key)!r})")
+        if s.fields != old.fields:
+            for msg in packs.validate_subject(s, reg):
+                err(s.id, msg)
+    return errors
+
+
+def _base_errors(root: Path, registry: Registry, cs: Changeset) -> list[CheckError]:
+    errors: list[CheckError] = []
+    for eid, base in sorted(cs.event_bases.items()):
+        path = event_path(eid)
+        if _file_sha256(root, path) != base:
+            errors.append(CheckError(code="stale", path=path,
+                                     message=f"{path}: the event has changed since it was "
+                                             "read; redo the change against the current event"))
+    for sid, base in sorted(cs.subject_bases.items()):
+        old = registry.get(sid)
+        if old is None or subject_sha256(old) != base:
+            errors.append(CheckError(code="stale", path=SUBJECTS_PATH,
+                                     message=f"{SUBJECTS_PATH}: subject {sid!r} has changed "
+                                             "since it was read; redo the change against "
+                                             "the current subject"))
+    for rp in cs.removed_pages:
+        actual = _file_sha256(root, rp.path) if _valid_page_path(rp.path) else None
+        if actual is None:
+            errors.append(CheckError(code="stale", path=rp.path,
+                                     message=f"{rp.path}: the page no longer exists"))
+        elif actual != rp.base_sha256:
+            errors.append(CheckError(code="stale", path=rp.path,
+                                     message=f"{rp.path}: the page has changed since it was "
+                                             "read; look at it again before deleting it"))
+    return errors
+
+
+def _archived_parent_errors(reg: Registry) -> list[CheckError]:
+    errors: list[CheckError] = []
+    for s in reg.subjects:
+        parent = reg.get(s.parent) if s.parent else None
+        if parent is not None and parent.archived and not s.archived:
+            errors.append(CheckError(
+                code="archived_parent", path=SUBJECTS_PATH,
+                message=f"subject {s.id!r} is not archived but its parent {parent.id!r} is; "
+                        "archive it too, or unarchive the parent"))
+    return errors
+
+
 def _valid_page_path(path: str) -> bool:
     return (path.startswith("wiki/") and path.endswith(".md")
             and posixpath.normpath(path) == path and "\\" not in path)
@@ -319,6 +401,9 @@ def run_checks(
     root = Path(repo_root)
     reg, errors = _lenient_registry(registry, cs, packs)
     disk, tree = _plan(root, cs, reg, packs)
+    errors += _subject_update_errors(registry, cs, packs, reg)
+    errors += _base_errors(root, registry, cs)
+    errors += _archived_parent_errors(reg)
     names = raw_names(tree)
     page_of = {s.id: reg.page_path(s.id) for s in reg.subjects}
     subject_pages = set(page_of.values())
@@ -396,17 +481,41 @@ def run_checks(
         if current is not None:
             errors += _source_dropped(path, current, pe.content)
 
+    removed: set[str] = set()
+    for rp in cs.removed_pages:
+        if not _valid_page_path(rp.path) or not rp.path.startswith(TOPICS_DIR):
+            errors.append(CheckError(code="page_count", path=rp.path,
+                                     message=f"{rp.path}: only pages under {TOPICS_DIR} can "
+                                             "be deleted"))
+        elif rp.path in edited_paths:
+            errors.append(CheckError(code="page_count", path=rp.path,
+                                     message=f"{rp.path}: the page is both edited and deleted"))
+        removed.add(rp.path)
+
     # broken_link: edited pages and pages the plan changed
     to_check = edited_paths | {
         p for p, t in tree.items() if p.endswith(".md") and t is not None and t != disk.get(p)
     }
-    for path in sorted(to_check):
+    # any page may link to a removed one; on pages this change does not touch,
+    # only those links are reported (their other links are not this change's doing)
+    only_removed = set()
+    if removed:
+        only_removed = {p for p, t in tree.items()
+                        if p.endswith(".md") and t is not None} - to_check
+    for path in sorted(to_check | only_removed):
         text = tree.get(path)
         if text is None:
             continue
         for link in extract_links(text):
             target = resolve(path, link.target)
-            if target is None:
+            if path in only_removed and target not in removed:
+                continue
+            if target in removed:
+                errors.append(CheckError(
+                    code="broken_link", path=path,
+                    message=f"{path} links to {target}, which this change deletes; "
+                            "remove or change that link first"))
+            elif target is None:
                 errors.append(CheckError(
                     code="broken_link", path=path,
                     message=f'{path}: link "{link.target}" points outside the repository'))
