@@ -4,7 +4,7 @@
   <thead><tr><th>Item</th><th>Result</th><th></th></tr></thead>
   <tbody>
   {% for o in rows %}
-    <tr class="outcome-{{ o.status }}">
+    <tr class="outcome-{{ o.status }}{% if o.proposal_id is not none %} pending{% endif %}">
       {% if o.status == "rejected" %}
       <td>Submission</td>
       <td>{{ o.message }}</td>

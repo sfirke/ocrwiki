@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="/static/review.css">
 <script src="/static/ingest.js" defer></script>
 <h1>Add to the wiki</h1>
-<form method="post" action="/ingest" data-clear-after-add enctype="multipart/form-data"
+<form class="form-sheet" method="post" action="/ingest" data-clear-after-add enctype="multipart/form-data"
       hx-post="/ingest" hx-encoding="multipart/form-data"
       hx-target="#ingest-results" hx-swap="innerHTML" hx-disabled-elt="find button">
   <input type="hidden" name="csrf_token" value="{{ csrf }}">

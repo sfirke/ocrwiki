@@ -41,14 +41,18 @@ kitchen drawer?
 
 ## Color: paper, ink, one stamp
 
-- **Paper:** a warm off-white background.
+- **Paper:** a cool, pale ledger-stock background; forms and filed records sit
+  on white.
+- **Ledger green:** the masthead band, page titles and column headings, as on a
+  green columnar ledger book.
 - **Ink:** blue-black for text and rules. Body text is full-contrast ink, never
   gray on gray.
 - **Stamp:** one rubber-stamp red, kept for things that need attention: "Not
   backed up", stale, new subject, errors. If everything is red, nothing is.
 - **Carbon copy:** a pending proposal sits on canary yellow; once approved it
   becomes part of the record, on white paper. Color marks state, never
-  decoration.
+  decoration. Pending items are canary wherever they are listed: the Review
+  list, Ingest results, and the Review row on the start page when work waits.
 
 ## Voice: the clerk, not the marketer
 

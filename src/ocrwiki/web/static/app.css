@@ -31,12 +31,14 @@
 }
 
 :root {
-  --paper: #f7f3ea;
-  --paper-white: #fffdf8;   /* the record: approved, filed */
-  --canary: #fbf0b8;        /* the carbon copy: pending */
+  --paper: #eef2ef;         /* cool ledger stock, not cream */
+  --paper-white: #ffffff;   /* the record: approved, filed */
+  --canary: #fbe97a;        /* the carbon copy: pending */
   --ink: #1c2230;           /* blue-black */
   --ink-faded: #4b5263;     /* secondary text; still full reading contrast */
-  --rule: #b8c6b2;          /* ledger-book green */
+  --rule: #a9bfb2;          /* ledger-book green, ruled lines */
+  --ledger: #1f5d44;        /* ledger-book green, bands and headings */
+  --ledger-tint: #d3e6da;   /* column headings */
   --stamp: #a8271d;         /* rubber stamp: attention only */
 
   --serif: "ocrwiki Charter", Charter, "Bitstream Charter", "Charis SIL", "Sitka Text", Cambria, Georgia, serif;
@@ -76,7 +78,8 @@ h1, h2, h3, h4 {
 h1 {
   font-size: 1.75rem;
   padding-bottom: 0.3rem;
-  border-bottom: 3px double var(--ink);
+  color: var(--ledger);
+  border-bottom: 3px double var(--ledger);
 }
 
 h2 { font-size: 1.3rem; }
@@ -115,7 +118,7 @@ pre {
 
 /* -- masthead and nav --------------------------------------------------- */
 
-body > header { padding-top: 1rem; }
+body > header { margin: 0 -1.25rem; padding: 0; }
 
 body > header nav {
   display: flex;
@@ -123,9 +126,13 @@ body > header nav {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem 1.5rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--ink);
+  padding: 0.7rem 1.25rem;
+  background: var(--ledger);
+  color: var(--paper-white);
+  border-bottom: 3px solid var(--ink);
 }
+body > header nav a, .nav-form button { color: var(--paper-white); }
+body > header .banner { margin: 1rem 1.25rem; }
 
 nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; align-items: baseline; }
 
@@ -147,10 +154,9 @@ body > header nav a:hover { text-decoration: underline; }
   font: inherit;
   letter-spacing: 0;
   text-transform: none;
-  color: var(--ink);
   cursor: pointer;
 }
-.nav-form button:hover { background: none; color: var(--ink); text-decoration: underline; }
+.nav-form button:hover { background: none; color: var(--paper-white); text-decoration: underline; }
 
 /* Breadcrumbs on subject pages */
 main nav[aria-label="breadcrumb"] ul { gap: 0 0.5rem; font-size: 0.9rem; margin-top: 1rem; }
@@ -204,7 +210,8 @@ thead th {
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  border-bottom: 1px solid var(--ink);
+  background: var(--ledger-tint);
+  border-bottom: 1px solid var(--ledger);
   vertical-align: bottom;
 }
 
@@ -362,3 +369,32 @@ main > footer pre { font-size: 0.78rem; }
 
 /* Page text typed by hand is narrative: set it in the reading serif. */
 .page-edit textarea { font-family: var(--serif); font-size: 1rem; }
+
+/* -- paper, carbon and ledger accents ------------------------------------ */
+
+/* Carbon copy: anything pending is canary yellow, wherever it is listed. */
+.pending, .outcome-ready, .outcome-working {
+  background: var(--canary);
+}
+li.pending { padding: 0.4rem 0.6rem; margin-bottom: 0.4rem; border-bottom: 1px solid var(--ink); list-style: none; }
+ul:has(> li.pending) { padding-left: 0; }
+tr.pending td, tr.pending th { background: var(--canary); }
+tr.outcome-ready td, tr.outcome-working td { background: var(--canary); }
+
+/* The input form is a printed form on white stock with a green header rule. */
+.form-sheet {
+  background: var(--paper-white);
+  border: 1px solid var(--ink);
+  border-top: 4px solid var(--ledger);
+  padding: 1rem 1.25rem 0.5rem;
+  margin: 1rem 0 1.5rem;
+}
+.form-sheet textarea, .form-sheet select { background: var(--paper); }
+
+/* The start page index: ruled rows, the Review row goes yellow when work waits. */
+.index { gap: 0; }
+.index dt, .index dd { padding: 0.6rem 0; border-bottom: 1px solid var(--rule); margin: 0; }
+.index dt { padding-right: 1.5rem; }
+.index dt.pending, .index dd.pending { border-bottom-color: var(--ink); }
+.index dt.pending { padding-left: 0.6rem; }
+.index dd.pending { padding-right: 0.6rem; }

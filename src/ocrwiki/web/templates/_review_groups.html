@@ -4,7 +4,7 @@
     {% if groups.working %}
     <ul>
       {% for p in groups.working %}
-      <li><a href="/review/{{ p.id }}">{{ p.title }}</a> <small class="fact">{{ p.created_at }}</small></li>
+      <li class="pending"><a href="/review/{{ p.id }}">{{ p.title }}</a> <small class="fact">{{ p.created_at }}</small></li>
       {% endfor %}
     </ul>
     {% else %}<p>Nothing is being processed.</p>{% endif %}
@@ -14,7 +14,7 @@
     {% if groups.ready %}
     <ul>
       {% for p in groups.ready %}
-      <li><a href="/review/{{ p.id }}">{{ p.title }}</a> <small class="fact">{{ p.created_at }}</small></li>
+      <li class="pending"><a href="/review/{{ p.id }}">{{ p.title }}</a> <small class="fact">{{ p.created_at }}</small></li>
       {% endfor %}
     </ul>
     {% else %}<p>Nothing to review.</p>{% endif %}
