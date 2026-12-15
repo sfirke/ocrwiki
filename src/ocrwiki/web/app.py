@@ -29,7 +29,6 @@ from ocrwiki.proposals.apply import RepoContext
 from ocrwiki.state import AppState
 from ocrwiki.web.deps import (
     CsrfFailed,
-    CurrentUser,
     LoginRequired,
     csrf_protect,
     load_packs,
@@ -172,10 +171,6 @@ def create_app(
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:
         return "ok"
-
-    @app.get("/")
-    def home_menu(request: Request, user: CurrentUser) -> Response:
-        return render(request, "home.html")
 
     return app
 

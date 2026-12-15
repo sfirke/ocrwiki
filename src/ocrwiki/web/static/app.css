@@ -356,10 +356,6 @@ main > footer pre { font-size: 0.78rem; }
 #subject-tree li { margin: 0.2rem 0; }
 #subject-tree small { font-family: var(--mono); font-size: 0.75rem; margin-left: 0.4rem; }
 
-/* Start page index */
-.index { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.5rem; }
-.index dt { font-weight: 700; }
-.index dd { margin: 0; }
 
 /* -- htmx --------------------------------------------------------------- */
 
@@ -391,10 +387,36 @@ tr.outcome-ready td, tr.outcome-working td { background: var(--canary); }
 }
 .form-sheet textarea, .form-sheet select { background: var(--paper); }
 
-/* The start page index: ruled rows, the Review row goes yellow when work waits. */
-.index { gap: 0; }
-.index dt, .index dd { padding: 0.6rem 0; border-bottom: 1px solid var(--rule); margin: 0; }
-.index dt { padding-right: 1.5rem; }
-.index dt.pending, .index dd.pending { border-bottom-color: var(--ink); }
-.index dt.pending { padding-left: 0.6rem; }
-.index dd.pending { padding-right: 0.6rem; }
+/* The home page: one card per top-level thing (the only cards in the app; see
+   docs/style.md). White stock, a hairline in ink, the green header rule. */
+.ready-line { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--ink); }
+.ready-line a { display: block; text-decoration: none; }
+.things {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1.25rem;
+}
+.thing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 1rem 1.25rem 1.1rem;
+  background: var(--paper-white);
+  border: 1px solid var(--ink);
+  border-top: 4px solid var(--ledger);
+  border-radius: 2px;
+  text-decoration: none;
+}
+.thing-card:hover { border-color: var(--ledger); }
+.thing-card:hover .thing-name { text-decoration: underline; }
+.thing-card img { width: 6rem; height: 6rem; margin-bottom: 0.4rem; }
+.thing-name { font-size: 1.3rem; font-weight: 700; }
+.thing-card small { color: var(--ink-faded); }
+.thing-card .fact { font-size: 0.85rem; }
+.nowrap { white-space: nowrap; }
