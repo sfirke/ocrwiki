@@ -2,6 +2,7 @@ import re
 import shutil
 
 import pytest
+from conftest import FIXTURE_PACKS
 from helpers import make_event
 
 from ocrwiki.core.model import Subject
@@ -196,3 +197,54 @@ def test_money_amount_is_capped_at_twelve_digits(builtin_packs, registry, amount
     e = make_event(kind="vehicle.service",
                    fields={"cost": {"amount": amount, "currency": "USD"}})
     assert (builtin_packs.validate_event(e, registry) == []) is ok
+
+
+# -- type pictures -----------------------------------------------------------------
+GOOD_SVG = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'></svg>"
+
+
+def garden_with_picture(tmp_path, rel="pictures/bed.svg", content=GOOD_SVG):
+    dest = tmp_path / "garden"
+    shutil.copytree(FIXTURE_PACKS / "garden", dest)
+    yaml_path = dest / "pack.yaml"
+    yaml_path.write_text(yaml_path.read_text().replace(
+        "    template: templates/bed.md\n",
+        f"    template: templates/bed.md\n    picture: {rel}\n"))
+    if content is not None:
+        target = (dest / rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return dest
+
+
+def test_builtin_pictures(builtin_packs):
+    for q in ("home.property", "vehicle.vehicle"):
+        assert builtin_packs.subject_type(q).picture.lstrip().startswith(b"<svg")
+    assert builtin_packs.subject_type("home.system").picture is None
+
+
+def test_picture_loaded(tmp_path):
+    pack = load_pack(garden_with_picture(tmp_path))
+    assert pack.subject_types["bed"].picture == GOOD_SVG
+
+
+@pytest.mark.parametrize("content", [
+    None,
+    b"not xml",
+    b"<html></html>",
+    b"<svg xmlns='http://www.w3.org/2000/svg'>" + b" " * (64 * 1024) + b"</svg>",
+])
+def test_picture_rejected(tmp_path, content):
+    with pytest.raises(PackError, match="picture"):
+        load_pack(garden_with_picture(tmp_path, content=content))
+
+
+def test_picture_must_be_svg_file(tmp_path):
+    with pytest.raises(PackError, match="picture"):
+        load_pack(garden_with_picture(tmp_path, rel="pictures/bed.png"))
+
+
+def test_picture_path_cannot_escape_pack(tmp_path):
+    (tmp_path / "outside.svg").write_bytes(GOOD_SVG)
+    with pytest.raises(PackError, match="escapes"):
+        load_pack(garden_with_picture(tmp_path, rel="../outside.svg", content=None))

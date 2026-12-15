@@ -5,6 +5,7 @@ subject_types:
   vehicle:
     label: Vehicle
     template: templates/vehicle.md
+    picture: pictures/vehicle.svg
     fields:
       subtype: {type: string, enum: [car, truck, motorcycle, bike, e-bike]}
       vin: {type: string}
