@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `/` shows a card for each top-level thing (house, car), with a type picture and a facts line, and a compact Vendors list below. Each subject page gains an Inside tree of what's under it.
+**Goal:** `/` shows a card for each top-level thing (house, car), with a type picture and a facts line. Vendors stay off it. Each subject page gains an Inside tree of what's under it.
 
 **Architecture:** Packs gain an optional per-type `picture:` SVG that the loader validates and keeps in memory. A new `routes/home.py` serves the home page and `/pictures/{type}.svg`. Pictures are shown with `<img>`, never inlined, so a pack SVG can't run script in our origin. Facts come from `Index.ledger` with descendants. The subject page reuses the existing `tree()` helper and `_subject_tree.html` macro for Inside.
 
@@ -13,10 +13,10 @@
 ## Global Constraints
 
 - A top-level thing is a subject that is not archived, has `parent is None`, and whose type is not a contact type (`SubjectType.is_contact`). An unknown type counts as a thing.
-- The vendors are the non-archived subjects whose type is a contact type, whatever their parent.
-- The home page has cards for things only. The vendor list and the Inside section are plain ruled lists.
+- The home page shows no vendors (contact-type subjects) at all; owners reach a vendor through the work it did.
+- The home page has cards for things only. The Inside section is a plain ruled list.
 - Card style follows `docs/style.md`: `--paper-white` card on `--paper`, a 1px `--ink` hairline border, `border-radius` ≤ 2px, no `box-shadow` and no gradient. Facts are in `--mono`.
-- Copy: facts line `"{n} event(s) · last {YYYY-MM-DD} · {total}"`; with no events, `"No events yet."`; section heading `Vendors`; subject-page section heading `Inside`; first breadcrumb `Home` → `/`.
+- Copy: facts line `"{n} event(s) · last {YYYY-MM-DD} · {total}"`; with no events, `"No events yet."`; subject-page section heading `Inside`; first breadcrumb `Home` → `/`.
 - No back-compat or migrations: existing data repos simply get fallback pictures until their packs are re-enabled.
 - No `Co-Authored-By` or tool attribution in commits.
 
@@ -153,20 +153,19 @@ git commit -m "Serve subject type pictures"
 
 ---
 
-### Task 3: Home page with thing cards and vendors
+### Task 3: Home page with thing cards
 
 **Files:**
 - Modify: `src/ocrwiki/web/routes/home.py` (move `home()` here from `app.py`)
 - Modify: `src/ocrwiki/web/app.py` (delete the inline `home()`)
 - Rewrite: `src/ocrwiki/web/templates/home.html`
-- Modify: `src/ocrwiki/web/static/app.css` (`.things`, `.thing-card`, `.vendors`)
+- Modify: `src/ocrwiki/web/static/app.css` (`.things`, `.thing-card`)
 - Test: `tests/web/test_home.py`
 
 **Interfaces:**
 - Consumes: `picture_url` (Task 2); `Index.ledger(LedgerFilter(subject=id, include_descendants=True))`; `format_money(cents, currency)` from `ocrwiki.wiki.sections`; `PackSet.subject_type`.
 - Produces: `home_context(state) -> dict` with:
   - `things: list[Thing]`, where `Thing` is a frozen dataclass with `subject: Subject`, `type_label: str`, `picture: str`, `facts: str`, sorted by `subject.name.casefold()`
-  - `vendors: list[Vendor]`, where `Vendor` has `subject`, `type_label`, `phone: str | None`, sorted the same way
 
 - [ ] **Step 1: Write the failing tests** (on `client_with_data`, which has a house, a furnace under it, and two furnace events: 2026-03-01 for $120.00 and 2026-05-01 for $49.99)
 
@@ -181,14 +180,11 @@ def test_home_cards_things_with_rolled_up_facts(client_with_data):
     assert "2 events · last 2026-05-01 · $169.99" in html
     assert 'href="/subjects/furnace"' not in html          # children are not cards
 
-def test_vendors_listed_separately(client_with_data):
+def test_vendors_not_on_home(client_with_data):
     add_subjects(client_with_data,
-        Subject(id="acme", type="home.contractor", name="Acme Heating",
-                fields={"phone": "555-0100"}))
+        Subject(id="acme", type="home.contractor", name="Acme Heating"))
     html = client_with_data.get("/").text
-    vendors = html[html.index("<h2>Vendors</h2>"):]
-    assert "Acme Heating" in vendors and "555-0100" in vendors and "Contractor" in vendors
-    assert "Acme Heating" not in html[:html.index("<h2>Vendors</h2>")]
+    assert "Acme Heating" not in html and "Vendors" not in html
 
 def test_archived_root_not_shown(client_with_data):
     add_subjects(client_with_data,
@@ -224,7 +220,7 @@ Expected: the new tests FAIL; the Task 2 tests still PASS
 
 The facts line is: event count with "event"/"events", the date of the first row (the ledger sorts newest first), and the totals as `" · ".join(format_money(v, c) for c, v in sorted(totals.items()))`. Leave out the total part when there are no amounts.
 
-Template layout: `_flash.html` include; the canary ready line when `ready_count` is non-zero (keep the existing `dt.pending` wording and link to `/review`); `<ul class="things">` of `<li><a class="thing-card" href=…><img src=… alt=""><span class="name">…</span><small>{{ type_label }}</small><span class="fact">{{ facts }}</span></a></li>`; then `<h2>Vendors</h2>` and a ruled `<ul class="vendors">`, or no section at all when there are no vendors. Cards go in a CSS grid with `repeat(auto-fill, minmax(14rem, 1fr))`, images at 6rem, and the vendor list in smaller type.
+Template layout: `_flash.html` include; the canary ready line when `ready_count` is non-zero (keep the existing `dt.pending` wording and link to `/review`); `<ul class="things">` of `<li><a class="thing-card" href=…><img src=… alt=""><span class="name">…</span><small>{{ type_label }}</small><span class="fact">{{ facts }}</span></a></li>`. Cards go in a CSS grid with `repeat(auto-fill, minmax(14rem, 1fr))`, images at 6rem.
 
 - [ ] **Step 4: Run the web suite and check it passes**
 
@@ -233,13 +229,13 @@ Expected: PASS, including `test_home_has_nav`, `test_review_count_in_nav` and th
 
 - [ ] **Step 5: Check it in a browser**
 
-Run the app against a copy of `data/` and look at `/` at desktop and phone widths. Two cards should show with drawings, and the vendors should be below them in smaller type.
+Run the app against a copy of `data/` and look at `/` at desktop and phone widths. Two cards should show with drawings, and no vendors.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add src/ocrwiki/web tests/web/test_home.py
-git commit -m "Make the home page show top-level subjects as cards, vendors below"
+git commit -m "Make the home page show top-level subjects as cards"
 ```
 
 ---
