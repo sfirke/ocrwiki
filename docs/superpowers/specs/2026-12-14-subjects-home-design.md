@@ -23,34 +23,38 @@ are grouped together lower on the page and never sit next to the house and the c
 
 ## Goals
 
-- `/` shows one large entry per **top-level thing**: a subject that is not
+- `/` shows one card per **top-level thing**: a subject that is not
   archived, has no parent, and whose type is not a contact type. No type names
   are hard-coded, so a new pack's root types appear without code changes.
-- Each entry shows a type picture, the name, and a facts line covering the whole
+- Each card shows a type picture, the name, and a facts line covering the whole
   subtree: number of events, date of the latest event, and total spent.
-- Clicking an entry opens its subject page, which now has an **Inside** section
+- Clicking a card opens its subject page, which now has an **Inside** section
   listing its non-archived descendants as a tree.
-- Below the entries, a compact **Vendors** list shows the non-archived contacts:
+- Below the cards, a compact **Vendors** list shows the non-archived contacts:
   name, type label and phone if there is one.
 
 ## Non-goals
 
 - Uploaded photos. They come later, and they would replace the picture on the
-  same entries.
+  same cards.
 - A separate dashboard for each thing. The subject page with Inside is the hub.
 - Changing `/subjects`. It stays as the full list with filtering and archived
   items, for searching rather than browsing.
 
 ## Anti-goals
 
-- App-style cards with boxes, shadows or rounded tiles. `docs/style.md` says
-  "rules, not cards". The pictures are large ink line drawings over hairline
-  rules, like a label on a file folder. Facts are set in the monospace.
+- Cards spreading. `docs/style.md`'s "rules, not cards" is meant to stop that,
+  not to ban cards outright. The top-level things are a real exception: a few
+  large, clickable entries are what a card is for. So they are cards, and these
+  are the only cards on the page. Vendors and Inside stay as plain ruled lists.
+  The cards still follow the rest of the style: paper and ink, a hairline
+  border, corners of 2px at most, no shadows or gradients, the picture as an
+  ink line drawing, facts in the monospace.
 - Vendors given as much visual weight as the things.
 
 ## Approaches
 
-- **A (chosen): `/` becomes the subject view.** Entries for the things, then
+- **A (chosen): `/` becomes the subject view.** Cards for the things, then
   Vendors. The menu goes away, since Ingest, Review and Ledger are already in the
   nav. The ready-proposals count stays as one canary line at the top when it is
   above zero.
@@ -89,6 +93,6 @@ are grouped together lower on the page and never sit next to the house and the c
 
 ## Left to the builder
 
-- The exact SVG drawings, the entry sizes and the layout at phone width.
+- The exact SVG drawings, the card sizes and the layout at phone width.
 - Whether the vehicle picture varies by `subtype` (bike vs. car). It's fine to
   skip that for now.
