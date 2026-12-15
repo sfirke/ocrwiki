@@ -132,7 +132,7 @@ def subject_context(state, subject_id: str,
     for e in state.ctx.index.events_for(subject_id):
         f = state.ctx.root / event_path(e.id)
         base = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
-        row = (rows or {}).get(e.id) or event_row(state, e, base=base)
+        row = (rows or {}).get(e.id) or event_row(state, e, base=base, registry=registry)
         row["sources"] = [(r, source_url(r)) for r in e.sources]
         out_rows.append(row)
     return {

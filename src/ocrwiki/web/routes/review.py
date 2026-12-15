@@ -176,13 +176,15 @@ def _event_groups(state: AppState, cs: Changeset, decided: Changeset,
     events show under the subject they were matched to). ``rows`` replaces the rows
     of some events (an edit with field errors)."""
     stored = {e.id: e for e in cs.events}
+    registry = state.ctx.registry()
     groups: dict[str, dict] = {}
     for e in decided.events:
         g = groups.setdefault(e.subject, {"id": e.subject,
                                           "name": names.get(e.subject, e.subject),
                                           "rows": []})
         ev = stored.get(e.id, e)
-        row = (rows or {}).get(e.id) or event_row(state, ev, change=_change_label(state, ev))
+        row = (rows or {}).get(e.id) or event_row(state, ev, change=_change_label(state, ev),
+                                                  registry=registry)
         g["rows"].append(row)
     return list(groups.values())
 

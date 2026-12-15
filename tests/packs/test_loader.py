@@ -249,3 +249,12 @@ def test_picture_path_cannot_escape_pack(tmp_path):
     (tmp_path / "outside.svg").write_bytes(GOOD_SVG)
     with pytest.raises(PackError, match="escapes"):
         load_pack(garden_with_picture(tmp_path, rel="../outside.svg", content=None))
+
+
+def test_vendor_refs(builtin_packs):
+    assert builtin_packs.vendor_refs("home.repair", {"contractor": "acme", "cost": {}}) == ["acme"]
+    assert builtin_packs.vendor_refs("vehicle.service", {"shop": "dt"}) == ["dt"]
+    assert builtin_packs.vendor_refs("home.repair", {}) == []
+    assert builtin_packs.vendor_refs("home.repair", {"contractor": 3}) == []
+    assert builtin_packs.vendor_refs("nope.kind", {"contractor": "acme"}) == []
+    assert builtin_packs.vendor_refs("note", {}) == []

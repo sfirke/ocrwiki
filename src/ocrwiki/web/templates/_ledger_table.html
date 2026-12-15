@@ -16,7 +16,7 @@
       <td>{{ r.kind_label }}</td>
       <td>{{ r.category or "" }}</td>
       <td class="num">{% if r.amount_cents is not none %}{{ money(r.amount_cents, r.currency) }}{% endif %}</td>
-      <td>{{ r.summary }}</td>
+      <td>{{ r.summary }}{% for vid, vname in vendors.get(r.id, []) %} <small>· <a href="/subjects/{{ vid }}">{{ vname }}</a></small>{% endfor %}</td>
     </tr>
     {% else %}
     <tr><td colspan="6">No events match.</td></tr>

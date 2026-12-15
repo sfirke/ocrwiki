@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from ocrwiki.index import SORT_COLUMNS, LedgerFilter, LedgerResult
 from ocrwiki.web.deps import CurrentUser, get_state, render
+from ocrwiki.web.event_edit import vendor_links
 from ocrwiki.web.htmx import wants_partial
 from ocrwiki.web.routes.subjects import error_page
 from ocrwiki.wiki.sections import format_money
@@ -102,11 +103,14 @@ def ledger(request: Request, user: CurrentUser) -> Response:
         q, result = _query(request)
     except BadQuery as exc:
         return error_page(request, "Bad request", str(exc), 400)
-    registry = get_state(request).ctx.registry()
+    state = get_state(request)
+    registry = state.ctx.registry()
     headers = [(c, c.capitalize(), _sort_url(q, c)) for c in SORT_COLUMNS]
     context = {
         "q": q,
         "rows": result.rows,
+        "vendors": {r.id: vendor_links(state.ctx.packs, registry, r.kind, r.fields)
+                    for r in result.rows},
         "totals": [format_money(v, cur) for cur, v in sorted(result.totals.items())],
         "money": format_money,
         "headers": headers,

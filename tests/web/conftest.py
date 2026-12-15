@@ -91,3 +91,17 @@ def client_with_data(client_logged_in):
     ctx.repo.commit_all("seed <b>data</b>", "Tester <tester@example.com>")
     web.root = root
     return web
+
+
+@pytest.fixture
+def client_with_vendor_event(client_with_data):
+    """client_with_data plus a contractor (Acme Heating) and a furnace repair it did."""
+    from webutil import add_subjects
+
+    web = client_with_data
+    ctx = web.app.state.ocr.ctx
+    e = seed_event(date=date(2026, 6, 1), kind="home.repair", summary="New igniter",
+                   fields={"contractor": "acme", "cost": {"amount": "80.00", "currency": "USD"}})
+    (ctx.root / event_path(e.id)).write_text(dump_event(e))
+    add_subjects(web, Subject(id="acme", type="home.contractor", name="Acme Heating"))
+    return web

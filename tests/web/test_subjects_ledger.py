@@ -261,3 +261,28 @@ def test_breadcrumb_starts_at_home(client_with_data):
     html = client_with_data.get("/subjects/furnace").text
     crumbs = html[html.index('aria-label="breadcrumb"'):html.index("<h1>")]
     assert '<a href="/">Home</a>' in crumbs and 'href="/subjects/house"' in crumbs
+
+
+# -- vendors on events -------------------------------------------------------------
+def test_event_row_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/subjects/furnace").text
+    assert 'by <a href="/subjects/acme">Acme Heating</a>' in html
+
+
+def test_ledger_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/ledger").text
+    assert '<a href="/subjects/acme">Acme Heating</a>' in html
+
+
+def test_dangling_vendor_ref_is_dropped(client_with_vendor_event):
+    from ocrwiki.core.registry import Registry
+
+    web = client_with_vendor_event
+    ctx = web.app.state.ocr.ctx
+    path = ctx.root / "subjects" / "subjects.yaml"
+    reg = Registry([s for s in Registry.load(path).subjects if s.id != "acme"])
+    path.write_text(reg.dump())
+    ctx.index.rebuild(ctx.root, ctx.packs)
+    assert web.get("/subjects/furnace").status_code == 200
+    assert "Acme Heating" not in web.get("/ledger").text
+    assert "/subjects/acme" not in web.get("/subjects/furnace").text

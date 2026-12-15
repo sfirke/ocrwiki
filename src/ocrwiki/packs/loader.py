@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import copy
 import re
-from xml.etree import ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -371,6 +371,20 @@ class PackSet:
 
     def subject_type(self, qname: str) -> SubjectType | None:
         return self._types_of(list(self.packs.values())).get(qname)
+
+    def vendor_refs(self, kind_qname: str, fields: dict[str, Any]) -> list[str]:
+        """Subject ids an event's top-level fields reference as a contact type (whoever
+        did the work), in field order, without duplicates."""
+        kind = self.event_kind(kind_qname)
+        props = (kind.fields.get("properties") or {}) if kind is not None else {}
+        out: list[str] = []
+        for name, schema in props.items():
+            target = self.subject_type(schema.get("x-reference") or "")
+            value = fields.get(name)
+            if target is not None and target.is_contact and isinstance(value, str) \
+                    and value not in out:
+                out.append(value)
+        return out
 
     def event_kind(self, qname: str) -> EventKind | None:
         if qname == NOTE_KIND:

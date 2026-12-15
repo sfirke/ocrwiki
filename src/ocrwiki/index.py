@@ -60,6 +60,7 @@ class EventRow:
     amount_cents: int | None
     currency: str | None
     sources: list[str] = field(default_factory=list)
+    fields: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -257,12 +258,14 @@ class Index:
         out: list[EventRow] = []
         totals: dict[str, int] = {}
         for r in rows:
+            event = load_event(r["json"])
             out.append(EventRow(
                 id=r["id"], date=r["date"], subject=r["subject"],
                 subject_name=r["subject_name"] or r["subject"], kind=r["kind"],
                 kind_label=r["kind_label"] or r["kind"], category=r["category"],
                 summary=r["summary"], amount_cents=r["amount_cents"],
-                currency=r["currency"], sources=list(load_event(r["json"]).sources),
+                currency=r["currency"], sources=list(event.sources),
+                fields=event.fields,
             ))
             if r["amount_cents"] is not None and r["currency"]:
                 totals[r["currency"]] = totals.get(r["currency"], 0) + r["amount_cents"]
