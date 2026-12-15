@@ -205,10 +205,16 @@ def _field_inputs(state: AppState, subject: Subject,
     return out
 
 
-def _parse_fields(inputs: list[dict[str, str]]) -> tuple[dict[str, Any], dict[str, str]]:
+def _parse_fields(inputs: list[dict[str, str]], shown: dict[str, str]
+                  ) -> tuple[dict[str, Any], dict[str, str]]:
+    """Values for the fields the user changed. An input whose text is what the form
+    showed for the stored value is left out, so the stored value is kept exactly
+    (even one that no longer fits the pack's schema)."""
     values: dict[str, Any] = {}
     errors: dict[str, str] = {}
     for f in inputs:
+        if f["value"].replace("\r\n", "\n") == shown.get(f["name"]):
+            continue
         raw = f["value"].strip()
         if not raw:
             values[f["name"]] = None
@@ -273,7 +279,8 @@ async def details_save(sid: str, request: Request, user: CurrentUser) -> Respons
                              field_inputs=inputs, errors=errors, problems=problems,
                              status=status)
 
-    values, errors = _parse_fields(inputs)
+    shown = {f["name"]: f["value"] for f in _field_inputs(state, subject)}
+    values, errors = _parse_fields(inputs, shown)
     if errors:
         return refused([], 400, errors)
     try:

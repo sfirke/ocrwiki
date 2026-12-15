@@ -72,7 +72,8 @@ def client_with_data(client_logged_in):
     (root / "subjects" / "subjects.yaml").write_text(reg.dump())
     (root / "wiki" / "house").mkdir(parents=True, exist_ok=True)
     (root / "wiki" / "topics").mkdir(exist_ok=True)
-    (root / "wiki" / "house.md").write_text("# House\n")
+    (root / "wiki" / "house.md").write_text(
+        "# House\n\n<!-- ledger:start -->\n_No events yet._\n<!-- ledger:end -->\n")
     (root / "wiki" / "house" / "furnace.md").write_text(FURNACE_PAGE)
     (root / "wiki" / "topics" / "heating.md").write_text("# Heating\n\nAbout heating.\n")
     (root / "raw" / "notes").mkdir(parents=True, exist_ok=True)

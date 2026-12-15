@@ -425,3 +425,30 @@ def test_delete_linked_topic_refused_names_linker(web):
     assert r.status_code == 400
     assert "wiki/house/furnace.md links to wiki/topics/heating.md" in r.text
     assert (web.root / HEATING).exists() and head(web.root) == before
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def _set_fields(web, sid, **fields):
+    from ocrwiki.core.registry import Registry
+
+    path = web.root / "subjects/subjects.yaml"
+    reg = Registry.load(path)
+    reg = Registry([s.model_copy(update={"fields": {**s.fields, **fields}}) if s.id == sid
+                    else s for s in reg.subjects])
+    path.write_text(reg.dump())
+    web.app.state.ocr.ctx.repo.commit_all("odd fields", "Tester <tester@example.com>")
+
+
+def test_rename_keeps_stored_fields_that_no_longer_fit(web):
+    _set_fields(web, "house", year_built="circa 1950", address=40)
+    page = web.get("/subjects/house/details").text
+    data = {m.group(1): html.unescape(m.group(2)) for m in
+            re.finditer(r'name="(field\.[a-z_]+)" value="([^"]*)"', page)}
+    r = post(web, "/subjects/house/details", name="Old house", aliases="",
+             base_sha256=field(page, "base_sha256"), **data)
+    assert r.status_code == 303, r.text
+    s = _subject(web, "house")
+    assert s.name == "Old house"
+    assert s.fields["year_built"] == "circa 1950" and s.fields["address"] == 40
