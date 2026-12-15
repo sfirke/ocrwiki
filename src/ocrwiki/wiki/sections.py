@@ -35,6 +35,32 @@ def replace_section(page_text: str, new_inside: str) -> str:
     return f"{before}{START}\n{new_inside}\n{END}{after}"
 
 
+def collapse_section(text: str) -> str:
+    """The page with nothing between its ledger markers, for a hand-edit textarea;
+    unchanged if the page has no valid marker pair."""
+    try:
+        before, _, after = split_page(text)
+    except SectionError:
+        return text
+    return f"{before}{START}\n{END}{after}"
+
+
+def restore_section(edited: str, current: str) -> str:
+    """Put ``current``'s generated section back between ``edited``'s markers.
+
+    Only when both have a valid pair and ``edited``'s section is blank; otherwise
+    ``edited`` is returned unchanged, so the ``section_edited`` check reports it.
+    """
+    try:
+        before, inside, after = split_page(edited)
+        current_inside = split_page(current)[1]
+    except SectionError:
+        return edited
+    if inside.strip():
+        return edited
+    return f"{before}{START}{current_inside}{END}{after}"
+
+
 def section_unchanged(old_page: str, new_page: str) -> bool:
     return split_page(old_page)[1] == split_page(new_page)[1]
 

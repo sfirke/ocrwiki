@@ -1,5 +1,5 @@
 """One-line notices after a redirect ("Approved as abc1234"), carried in the query
-string as ``?approved=<sha>`` or ``?kept=<sha>``.
+string as ``?approved=<sha>``, ``?kept=<sha>`` or ``?saved=<sha>``.
 
 Only a commit sha travels, never free text, so a crafted link can't show an
 arbitrary message. Templates show it with ``{% include "_flash.html" %}``.
@@ -13,11 +13,11 @@ from urllib.parse import urlencode
 from fastapi import Request
 
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
-_KINDS = {"approved": "Approved as", "kept": "Kept as"}
+_KINDS = {"approved": "Approved as", "kept": "Kept as", "saved": "Saved as"}
 
 
 def flash_url(path: str, kind: str, sha: str) -> str:
-    """``path`` with the notice for ``kind`` ("approved" or "kept") and ``sha``."""
+    """``path`` with the notice for ``kind`` ("approved", "kept" or "saved") and ``sha``."""
     if kind not in _KINDS:
         raise ValueError(kind)
     return f"{path}?{urlencode({kind: sha[:7]})}"

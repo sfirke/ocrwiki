@@ -27,16 +27,14 @@ from fastapi.responses import PlainTextResponse, Response
 from ocrwiki.appdb import Proposal, User
 from ocrwiki.core.model import Event, event_path, load_event
 from ocrwiki.core.registry import Registry
-from ocrwiki.datarepo.git import GitError, redact
+from ocrwiki.datarepo.git import GitError
+from ocrwiki.hand_edit import apply_error_text, commit_author, commit_message
 from ocrwiki.ingest import _accept_lock, proceed_item
 from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
 from ocrwiki.proposals.apply import (
     ApplyError,
     ApplyResult,
     ChecksFailed,
-    DirtyRepo,
-    EmptyChangeset,
-    StagedFileError,
     approve,
     keep_document_only,
 )
@@ -56,9 +54,6 @@ MAX_NAME_CHARS = 200
 MAX_SUMMARY_CHARS = 500
 _AMOUNT = re.compile(MONEY_AMOUNT_PATTERN)
 
-DIRTY = "The data folder has changes made outside the app; commit or discard them first"
-EMPTY = ("Nothing to commit: the data folder already holds everything this proposal "
-         "would write. Reject it instead.")
 NOT_APPROVABLE = "This proposal can't be approved yet; fix the problems listed below"
 INVALID_EDIT = "Fix the highlighted field, or reload the page to discard the edit"
 
@@ -548,27 +543,6 @@ def edit_page(
 
 
 # -- approve / keep / reject / retry --------------------------------------------------
-def _author(user: User) -> str:
-    return f"{user.username} <{user.email or user.username + '@ocrwiki.local'}>"
-
-
-def _message(prefix: str, title: str) -> str:
-    return f"{prefix}: {' '.join(title.split()) or 'untitled'}"
-
-
-def _apply_error(exc: Exception) -> str:
-    if isinstance(exc, DirtyRepo):
-        return DIRTY
-    if isinstance(exc, EmptyChangeset):
-        return EMPTY
-    if isinstance(exc, StagedFileError):
-        return (f"The uploaded file can't be used ({exc}); reject this proposal and "
-                "upload the document again")
-    if isinstance(exc, GitError):
-        return f"Git could not commit the change: {redact(str(exc))[-300:]}"
-    return f"The change could not be applied: {exc}"
-
-
 def _first_subject(state: AppState, cs: Changeset, registry: Registry) -> str | None:
     """The first subject the approved changeset touched, if it now exists."""
     decided = cs.apply_subject_decisions(registry, state.ctx.packs)
@@ -593,11 +567,11 @@ def _close(request: Request, pid: int, user: User, keep: bool) -> Response:
         try:
             if keep:
                 result: ApplyResult = keep_document_only(
-                    state.ctx, cs, _author(user), _message("Keep document", p.title),
+                    state.ctx, cs, commit_author(user), commit_message("Keep document", p.title),
                     tag={"proposal_id": pid, "status": "kept"})
             else:
-                result = approve(state.ctx, cs, _author(user), _message("Ingest", p.title),
-                                 tag={"proposal_id": pid})
+                result = approve(state.ctx, cs, commit_author(user),
+                                 commit_message("Ingest", p.title), tag={"proposal_id": pid})
         except ChecksFailed as exc:
             state.db.update_proposal(pid, check_errors=[e.model_dump(mode="json")
                                                         for e in exc.errors])
@@ -606,7 +580,7 @@ def _close(request: Request, pid: int, user: User, keep: bool) -> Response:
         except (ApplyError, GitError) as exc:
             log.warning("could not %s proposal %s: %s", "keep" if keep else "approve",
                         pid, exc)
-            return _review_page(request, state, p, action_error=_apply_error(exc),
+            return _review_page(request, state, p, action_error=apply_error_text(exc),
                                 status_code=409)
         status = "kept" if keep else "approved"
         state.db.update_proposal(pid, status=status, commit_sha=result.sha, error=None)

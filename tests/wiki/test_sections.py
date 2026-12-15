@@ -8,9 +8,11 @@ from ocrwiki.wiki.sections import (
     END,
     START,
     SectionError,
+    collapse_section,
     format_money,
     render_ledger_section,
     replace_section,
+    restore_section,
     section_unchanged,
     split_page,
 )
@@ -146,3 +148,34 @@ def test_huge_amount_is_ignored(builtin_packs):
     e = make_event(kind="vehicle.service", fields=cost("9" * 40))
     md = render_ledger_section(CAR, [e], "wiki/car.md", builtin_packs, {})
     assert "Total" not in md
+
+
+PAGE = f"# Car\n\nHi\n\n{START}\n- Last event: x\n\n| a |\n{END}\n\nAfter\n"
+
+
+def test_collapse_empties_the_section():
+    assert collapse_section(PAGE) == f"# Car\n\nHi\n\n{START}\n{END}\n\nAfter\n"
+
+
+def test_collapse_then_restore_is_identity():
+    assert restore_section(collapse_section(PAGE), PAGE) == PAGE
+
+
+def test_restore_keeps_edits_outside_the_markers():
+    edited = collapse_section(PAGE).replace("Hi", "Hello")
+    assert restore_section(edited, PAGE) == PAGE.replace("Hi", "Hello")
+
+
+def test_restore_leaves_typed_section_for_the_check():
+    edited = collapse_section(PAGE).replace(f"{START}\n", f"{START}\nmine\n")
+    assert restore_section(edited, PAGE) == edited
+
+
+def test_restore_leaves_broken_markers_for_the_check():
+    edited = collapse_section(PAGE).replace(END, "")
+    assert restore_section(edited, PAGE) == edited
+
+
+def test_collapse_without_markers_is_noop():
+    assert collapse_section("# Topic\n") == "# Topic\n"
+    assert restore_section("# Topic 2\n", "# Topic\n") == "# Topic 2\n"
