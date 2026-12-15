@@ -463,3 +463,9 @@ def test_topic_saves_show_saved_notice(web):
     confirm = web.get("/delete/topic/gutters")
     r = post(web, "/delete/topic/gutters", base_sha256=field(confirm.text, "base_sha256"))
     assert "Saved as" in web.get(r.headers["location"]).text
+
+
+def test_subject_page_loads_row_styles_and_editor_uses_serif(web):
+    assert '<link rel="stylesheet" href="/static/review.css">' in web.get("/subjects/furnace").text
+    css = web.get("/static/app.css").text
+    assert re.search(r"\.page-edit textarea\s*\{[^}]*font-family:\s*var\(--serif\)", css)

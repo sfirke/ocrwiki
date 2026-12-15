@@ -359,3 +359,6 @@ main > footer pre { font-size: 0.78rem; }
 .htmx-indicator { opacity: 0; }
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator { opacity: 1; }
+
+/* Page text typed by hand is narrative: set it in the reading serif. */
+.page-edit textarea { font-family: var(--serif); font-size: 1rem; }
