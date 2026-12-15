@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import date
@@ -28,6 +29,10 @@ class Subject(BaseModel):
     parent: str | None = None
     fields: dict[str, Any] = {}
     extra: dict[str, Any] = {}
+    # put away (sold, replaced, gone); archived_with is the ancestor whose archiving
+    # took this subject with it, so unarchiving that ancestor brings it back
+    archived: bool = False
+    archived_with: str | None = None
 
     @field_validator("id")
     @classmethod
@@ -50,6 +55,11 @@ class Event(BaseModel):
     fields: dict[str, Any] = {}
     tags: list[str] = []
     extra: dict[str, Any] = {}
+
+
+def subject_sha256(s: Subject) -> str:
+    """A subject's base hash: sha256 of its canonical JSON."""
+    return hashlib.sha256(s.model_dump_json().encode("utf-8")).hexdigest()
 
 
 def new_ulid() -> str:

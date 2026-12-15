@@ -11,6 +11,7 @@ from ocrwiki.core.model import (
     load_event,
     new_ulid,
     slugify,
+    subject_sha256,
     unique_id,
 )
 
@@ -84,3 +85,10 @@ def test_dump_event_stable_and_round_trips():
 def test_event_id_must_be_a_ulid():
     with pytest.raises(ValidationError):
         _event(id="../../etc/passwd")
+
+
+def test_subject_sha256_changes_with_any_field():
+    a = Subject(id="car", type="vehicle.vehicle", name="Car")
+    assert len(subject_sha256(a)) == 64
+    assert subject_sha256(a) == subject_sha256(a.model_copy())
+    assert subject_sha256(a) != subject_sha256(a.model_copy(update={"archived": True}))

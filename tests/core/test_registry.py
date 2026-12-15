@@ -85,3 +85,35 @@ def test_empty_registry(tmp_path):
     reg = Registry.load(p)
     assert reg.subjects == []
     assert Registry().dump() == "subjects: []\n"
+
+
+def _house():
+    return Registry([
+        Subject(id="house", type="home.property", name="House"),
+        Subject(id="water-heater", type="home.appliance", name="Water heater", parent="house"),
+        Subject(id="furnace", type="home.appliance", name="Furnace", parent="house"),
+        Subject(id="igniter", type="home.appliance", name="Igniter", parent="furnace"),
+    ])
+
+
+def test_descendants_parents_first_siblings_by_id():
+    reg = _house()
+    assert [s.id for s in reg.descendants("house")] == ["furnace", "igniter", "water-heater"]
+    assert reg.descendants("igniter") == []
+
+
+def test_dump_omits_archive_fields_at_defaults():
+    assert "archived" not in _house().dump()
+
+
+def test_dump_round_trips_archive_fields(tmp_path):
+    reg = _house()
+    reg = Registry([s.model_copy(update={"archived": True, "archived_with": "house"})
+                    if s.id == "furnace" else s for s in reg.subjects])
+    path = tmp_path / "subjects.yaml"
+    path.write_text(reg.dump())
+    loaded = Registry.load(path)
+    assert loaded.get("furnace").archived is True
+    assert loaded.get("furnace").archived_with == "house"
+    assert loaded.get("house").archived is False
+    assert path.read_text().count("archived") == 2

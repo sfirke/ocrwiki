@@ -48,7 +48,7 @@ class Registry:
         return cls(Subject.model_validate(s) for s in data.get("subjects") or [])
 
     def dump(self) -> str:
-        data = {"subjects": [s.model_dump(mode="json") for s in self.subjects]}
+        data = {"subjects": [_dump_subject(s) for s in self.subjects]}
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def get(self, id: str) -> Subject | None:
@@ -67,6 +67,22 @@ class Registry:
             chain.append(cur)
         return chain[::-1]
 
+    def descendants(self, id: str) -> list[Subject]:
+        """Every descendant of ``id``: a parent before its children, siblings by id."""
+        children: dict[str, list[Subject]] = {}
+        for s in self.subjects:  # id order
+            if s.parent is not None:
+                children.setdefault(s.parent, []).append(s)
+        out: list[Subject] = []
+
+        def walk(pid: str) -> None:
+            for child in children.get(pid, []):
+                out.append(child)
+                walk(child.id)
+
+        walk(id)
+        return out
+
     def page_path(self, id: str) -> str:
         parts = [a.id for a in self.ancestors(id)] + [id]
         return "wiki/" + "/".join(parts) + ".md"
@@ -82,3 +98,13 @@ class Registry:
             elif any(q in n for n in names):
                 partial.append(s)
         return exact + partial
+
+
+def _dump_subject(s: Subject) -> dict:
+    """A subject as YAML data; the archive fields only when set."""
+    data = s.model_dump(mode="json")
+    if not data["archived"]:
+        del data["archived"]
+    if data["archived_with"] is None:
+        del data["archived_with"]
+    return data
