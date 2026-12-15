@@ -39,7 +39,7 @@ from ocrwiki.web.deps import (
     templates,
 )
 from ocrwiki.web.flash import flash_message
-from ocrwiki.web.routes import auth, edit, files, ingest, ledger, review, subjects
+from ocrwiki.web.routes import auth, edit, files, home, ingest, ledger, review, subjects
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +164,7 @@ def create_app(
     app.include_router(subjects.router)
     app.include_router(ledger.router)
     app.include_router(files.router)
+    app.include_router(home.router)
     app.include_router(ingest.router)
     app.include_router(review.router)
     app.include_router(edit.router)
@@ -173,7 +174,7 @@ def create_app(
         return "ok"
 
     @app.get("/")
-    def home(request: Request, user: CurrentUser) -> Response:
+    def home_menu(request: Request, user: CurrentUser) -> Response:
         return render(request, "home.html")
 
     return app
