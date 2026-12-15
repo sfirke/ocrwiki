@@ -120,25 +120,36 @@ def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Respon
                    for e in events],
         "history": state.ctx.repo.log_for(page_path, HISTORY_LINES),
         "page_path": page_path,
+        "edit_url": f"/subjects/{subject_id}/edit" if text is not None else None,
         "fields": sorted(subject.fields.items()),
     }
     return render(request, "subject.html", context)
 
 
+def topic_file(root: Path, path: str) -> tuple[str, str] | None:
+    """(page path, text) of the topic page at URL path ``path``, or None if the path
+    is not a safe topic path or the page does not exist."""
+    if not all(TOPIC_SEGMENT.fullmatch(p) and ".." not in p for p in path.split("/")):
+        return None
+    page_path = f"{TOPIC_PREFIX}{path}.md"
+    real_root = root.resolve()
+    topics = root / "wiki" / "topics"
+    file = root / page_path
+    inside = (topics.resolve() == real_root / "wiki" / "topics"
+              and file.resolve().is_relative_to(real_root))
+    text = _read_text(file) if inside else None
+    return None if text is None else (page_path, text)
+
+
 @router.get("/topics/{path:path}", response_class=HTMLResponse)
 def topic_page(path: str, request: Request, user: CurrentUser) -> Response:
     state = get_state(request)
-    if not all(TOPIC_SEGMENT.fullmatch(p) and ".." not in p for p in path.split("/")):
+    found = topic_file(state.ctx.root, path)
+    if found is None:
         return error_page(request, "Not found", "No such topic.", 404)
-    page_path = f"{TOPIC_PREFIX}{path}.md"
-    root = state.ctx.root.resolve()
-    topics = state.ctx.root / "wiki" / "topics"
-    file = state.ctx.root / page_path
-    inside = topics.resolve() == root / "wiki" / "topics" and file.resolve().is_relative_to(root)
-    text = _read_text(file) if inside else None
-    if text is None:
-        return error_page(request, "Not found", "No such topic.", 404)
+    page_path, text = found
     body = render_page(text, page_path, make_link_map(state.ctx.registry()))
     history = state.ctx.repo.log_for(page_path, HISTORY_LINES)
-    context = {"body": body, "title": path, "history": history, "page_path": page_path}
+    context = {"body": body, "title": path, "history": history, "page_path": page_path,
+               "edit_url": f"/edit/topic/{path}"}
     return render(request, "topic.html", context)

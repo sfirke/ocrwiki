@@ -41,5 +41,6 @@
 {% else %}
 <p>No events recorded yet.</p>
 {% endif %}
+{% if edit_url %}<p class="page-actions"><a href="{{ edit_url }}">Edit page</a></p>{% endif %}
 {% include "_history.html" %}
 {% endblock %}

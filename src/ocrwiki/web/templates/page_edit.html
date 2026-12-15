@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ title }} · ocrwiki{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb">
+  <ul><li><a href="{{ back }}">{{ title }}</a></li></ul>
+</nav>
+<h1>Edit {{ title }}</h1>
+{% for problem in problems %}<p class="error" role="alert">{{ problem }}</p>{% endfor %}
+{% if subject_page %}
+<p><small>The ledger section between the markers is filled in automatically; leave the two marker lines where they are.</small></p>
+{% endif %}
+<form method="post" action="{{ action }}" class="page-edit">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <input type="hidden" name="base_sha256" value="{{ base_sha256 }}">
+  <textarea name="content" rows="24" aria-label="Text of {{ page_path }}">
+{{ content }}</textarea>
+  <p><button type="submit">Save</button> <a href="{{ back }}">Cancel</a></p>
+</form>
+{% endblock %}
