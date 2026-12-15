@@ -190,3 +190,9 @@ def test_topic_existing_path_rejected(root):
 def test_topic_delete():
     cs = topic_delete_changeset("wiki/topics/heating.md", "a" * 64)
     assert cs.removed_pages[0].path == "wiki/topics/heating.md"
+
+
+def test_details_case_only_rename_adds_no_alias(root):
+    cs = details_changeset(HOUSE, root, "furnace", "FURNACE", "boiler", {}, "a" * 64)
+    assert cs.subject_updates[0].name == "FURNACE"
+    assert cs.subject_updates[0].aliases == ["boiler"]

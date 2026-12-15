@@ -170,7 +170,8 @@ def details_changeset(registry: Registry, root: Path, sid: str, name: str, alias
         raise EditError("name", "Enter a name")
     aliases = _clean_aliases(aliases_text, name)
     renamed = name != old.name
-    if renamed and old.name.casefold() not in {a.casefold() for a in aliases}:
+    if (renamed and old.name.casefold() != name.casefold()
+            and old.name.casefold() not in {a.casefold() for a in aliases}):
         aliases.append(old.name)
     new_fields = dict(old.fields)
     for key, value in fields.items():
