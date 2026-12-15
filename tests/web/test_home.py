@@ -6,7 +6,7 @@ import re
 from datetime import date
 
 import pytest
-from webutil import seed_event
+from webutil import add_subjects, seed_event
 
 from ocrwiki.core.model import Subject, dump_event, event_path
 from ocrwiki.web.app import STATIC_DIR
@@ -50,19 +50,6 @@ def test_picture_needs_login(client):
 
 
 # -- home page ---------------------------------------------------------------------
-def add_subjects(web, *subjects):
-    from ocrwiki.core.registry import Registry
-
-    ctx = web.app.state.ocr.ctx
-    path = ctx.root / "subjects" / "subjects.yaml"
-    reg = Registry.load(path)
-    for s in subjects:
-        reg.add(s)
-    path.write_text(reg.dump())
-    ctx.index.rebuild(ctx.root, ctx.packs)
-    ctx.repo.commit_all("add subjects", "Tester <tester@example.com>")
-
-
 def test_home_cards_things_with_rolled_up_facts(client_with_data):
     html = client_with_data.get("/").text
     assert 'class="thing-card"' in html and 'href="/subjects/house"' in html

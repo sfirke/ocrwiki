@@ -102,6 +102,21 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def inside(registry: Registry, subject_id: str) -> list[dict[str, Any]]:
+    """Tree nodes of what's under a subject, leaving out anything archived and
+    anything under an archived subject below it."""
+    shown = []
+    for d in registry.descendants(subject_id):
+        chain = [d]
+        for a in reversed(registry.ancestors(d.id)):  # nearest ancestor first
+            if a.id == subject_id:
+                break
+            chain.append(a)
+        if not any(x.archived for x in chain):
+            shown.append(d)
+    return tree(shown)
+
+
 def subject_context(state, subject_id: str,
                     rows: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """The subject page's template context, or None for an unknown subject. ``rows``
@@ -123,6 +138,7 @@ def subject_context(state, subject_id: str,
     return {
         "subject": subject,
         "ancestors": registry.ancestors(subject_id),
+        "inside": inside(registry, subject_id),
         "body": body,
         "rows": out_rows,
         "categories": state.ctx.packs.categories(),

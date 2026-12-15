@@ -6,7 +6,7 @@
 {% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
 <nav aria-label="breadcrumb">
   <ul>
-    <li><a href="/subjects">Subjects</a></li>
+    <li><a href="/">Home</a></li>
     {% for a in ancestors %}<li><a href="/subjects/{{ a.id }}">{{ a.name }}</a></li>{% endfor %}
   </ul>
 </nav>
@@ -26,6 +26,11 @@
     {% for k, v in fields %}<tr><th scope="row">{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if inside %}
+{% from "_subject_branch.html" import branch %}
+<h2>Inside</h2>
+<div class="inside">{{ branch(inside) }}</div>
 {% endif %}
 {% if body is not none %}
 <article class="wiki-page subject-page">{{ body }}</article>

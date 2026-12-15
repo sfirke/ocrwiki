@@ -1,12 +1,4 @@
-{% macro branch(nodes) %}
-<ul>
-  {% for n in nodes %}
-  <li><a href="/subjects/{{ n.subject.id }}">{{ n.subject.name }}</a> <small>{{ n.subject.type }}{% if n.subject.archived %} · archived{% endif %}</small>
-    {% if n.children %}{{ branch(n.children) }}{% endif %}
-  </li>
-  {% endfor %}
-</ul>
-{% endmacro %}
+{% from "_subject_branch.html" import branch %}
 <div id="subject-tree">
 {% if roots %}{{ branch(roots) }}{% else %}<p>No subjects{% if q %} match "{{ q }}"{% endif %}.</p>{% endif %}
 </div>

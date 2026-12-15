@@ -1,8 +1,8 @@
 import re
 import shutil
+from pathlib import Path
 
 import pytest
-from conftest import FIXTURE_PACKS
 from helpers import make_event
 
 from ocrwiki.core.model import Subject
@@ -200,6 +200,7 @@ def test_money_amount_is_capped_at_twelve_digits(builtin_packs, registry, amount
 
 
 # -- type pictures -----------------------------------------------------------------
+FIXTURE_PACKS = Path(__file__).parent.parent / "fixtures" / "packs"
 GOOD_SVG = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'></svg>"
 
 
