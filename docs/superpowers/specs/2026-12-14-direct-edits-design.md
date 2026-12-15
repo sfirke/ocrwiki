@@ -1,7 +1,7 @@
 # Edit by hand: change the wiki without the AI
 
 Date: 2026-12-14
-Status: draft
+Status: approved
 
 ## Intent
 
@@ -132,8 +132,10 @@ the same protection for everything else they change:
   the edit stale.
 - `removed_pages` entries carry a base too (below).
 
-A missing base means "not checked". That keeps proposals stored before this
-change working as they do today.
+A missing base means "not checked". That is the case for agent changes other
+than committed-event updates, which the existing checks already cover.
+(ocrwiki has no installs yet, so nothing here needs backward compatibility
+with stored proposals or existing data repos.)
 
 **`Changeset.subject_updates: list[Subject] = []`.** Replacements for committed
 subjects, matched by id. Each entry is the full subject as it should be after
@@ -148,8 +150,7 @@ paths under `wiki/topics/` are allowed. Subject pages can't be removed, because
 subjects are archived instead. `_plan` drops them from the tree, and
 `_approve_plan` adds them to `plan.deletes`.
 
-All new fields default to empty, so stored proposals still load. The agent
-never sets `subject_updates` or `removed_pages` (its tools do not expose
+All new fields default to empty. The agent never sets `subject_updates` or `removed_pages` (its tools do not expose
 them). It does set `event_bases`: `propose_event_update` and
 `propose_event_removal` record the committed event file's hash when they first
 take a committed event into the changeset. As a result, an agent run that read an event
@@ -361,12 +362,10 @@ error.
 
 ### Agent rules
 
-The agent's rules come from two places. One is `INSTRUCTIONS` in `ai/agent.py`, which is part
-of the app and reaches every install. The other is the data repo's `AGENTS.md`, which is copied
-from `builtin_packs/AGENTS.md` only when a repo is first created, and which
-belongs to the household after that. Add the two new rules to `INSTRUCTIONS`,
-so existing installs get them. Also add them to `builtin_packs/AGENTS.md`, so a new
-repo's guide is complete. Never edit an existing data repo's `AGENTS.md`.
+Add the two new rules to `builtin_packs/AGENTS.md`, next to the rules they
+relate to (Citations, and Matching subjects). That template is copied into a
+data repo when the repo is created. There are no installs yet, so nothing has
+to reach existing repos.
 
 - "Prose with no citation was written by the owner. Keep it unless a source
   contradicts it, and never add a citation to it that the source doesn't
