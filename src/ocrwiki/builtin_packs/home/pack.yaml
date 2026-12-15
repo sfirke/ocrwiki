@@ -5,6 +5,7 @@ subject_types:
   property:
     label: Property
     template: templates/property.md
+    picture: pictures/property.svg
     fields:
       address: {type: string}
       year_built: {type: integer}

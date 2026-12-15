@@ -88,3 +88,14 @@ def seed_event(**kw):
     return make_event(**base)
 
 
+def add_subjects(web, *subjects):
+    from ocrwiki.core.registry import Registry
+
+    ctx = web.app.state.ocr.ctx
+    path = ctx.root / "subjects" / "subjects.yaml"
+    reg = Registry.load(path)
+    for s in subjects:
+        reg.add(s)
+    path.write_text(reg.dump())
+    ctx.index.rebuild(ctx.root, ctx.packs)
+    ctx.repo.commit_all("add subjects", "Tester <tester@example.com>")

@@ -6,7 +6,7 @@
 {% if notice %}<p class="flash" role="status">{{ notice }}</p>{% endif %}
 <nav aria-label="breadcrumb">
   <ul>
-    <li><a href="/subjects">Subjects</a></li>
+    <li><a href="/">Home</a></li>
     {% for a in ancestors %}<li><a href="/subjects/{{ a.id }}">{{ a.name }}</a></li>{% endfor %}
   </ul>
 </nav>
@@ -27,12 +27,20 @@
   </tbody>
 </table>
 {% endif %}
+{% if inside %}
+{% from "_subject_branch.html" import branch %}
+<h2>Inside</h2>
+<div class="inside">{{ branch(inside) }}</div>
+{% endif %}
 {% if body is not none %}
 <article class="wiki-page subject-page">{{ body }}</article>
 {% else %}
 <p>This subject has no page yet.</p>
 {% endif %}
 <h2>Events</h2>
+{% if rollup %}
+<p class="rollup">Here and inside: <a class="fact" href="/ledger?subject={{ subject.id }}">{% for part in rollup %}<span class="nowrap">{{ part }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</a></p>
+{% endif %}
 {% if rows %}
 {% set row_base = "/subjects/" ~ subject.id %}
 <table class="events">

@@ -16,6 +16,7 @@ from ocrwiki.core.registry import Registry
 from ocrwiki.web.deps import CurrentUser, get_state, render
 from ocrwiki.web.event_edit import event_row
 from ocrwiki.web.htmx import wants_partial
+from ocrwiki.web.routes.home import facts_line
 from ocrwiki.wiki.render import render_page
 
 router = APIRouter()
@@ -102,6 +103,21 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def inside(registry: Registry, subject_id: str) -> list[dict[str, Any]]:
+    """Tree nodes of what's under a subject, leaving out anything archived and
+    anything under an archived subject below it."""
+    shown = []
+    for d in registry.descendants(subject_id):
+        chain = [d]
+        for a in reversed(registry.ancestors(d.id)):  # nearest ancestor first
+            if a.id == subject_id:
+                break
+            chain.append(a)
+        if not any(x.archived for x in chain):
+            shown.append(d)
+    return tree(shown)
+
+
 def subject_context(state, subject_id: str,
                     rows: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """The subject page's template context, or None for an unknown subject. ``rows``
@@ -111,18 +127,22 @@ def subject_context(state, subject_id: str,
     if subject is None:
         return None
     page_path = registry.page_path(subject_id)
+    nodes = inside(registry, subject_id)
     text = _read_text(state.ctx.root / page_path)
     body = render_page(text, page_path, make_link_map(registry)) if text is not None else None
     out_rows = []
     for e in state.ctx.index.events_for(subject_id):
         f = state.ctx.root / event_path(e.id)
         base = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
-        row = (rows or {}).get(e.id) or event_row(state, e, base=base)
+        row = (rows or {}).get(e.id) or event_row(state, e, base=base, registry=registry)
         row["sources"] = [(r, source_url(r)) for r in e.sources]
         out_rows.append(row)
     return {
         "subject": subject,
         "ancestors": registry.ancestors(subject_id),
+        "inside": nodes,
+        # what the home card shows: everything here and inside, linked to the Ledger
+        "rollup": facts_line(state, subject_id) if nodes else None,
         "body": body,
         "rows": out_rows,
         "categories": state.ctx.packs.categories(),

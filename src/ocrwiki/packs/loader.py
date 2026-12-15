@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -43,6 +44,7 @@ class SubjectType:
     template_path: str
     template: str
     is_contact: bool = False
+    picture: bytes | None = None  # validated SVG, shown as the type's picture
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,34 @@ def _check_template(pack: str, where: str, text: str) -> None:
         raise PackError(pack, f"{where}: ledger start marker must come before the end marker")
 
 
+PICTURE_MAX_BYTES = 64 * 1024
+_SVG_TAGS = {"svg", "{http://www.w3.org/2000/svg}svg"}
+
+
+def _read_picture(dir: Path, pack: str, where: str, rel: Any) -> bytes:
+    """The bytes of a type's ``picture:`` SVG, checked to be a small SVG inside the pack."""
+    if not isinstance(rel, str):
+        raise PackError(pack, f"{where}: picture must be a path")
+    file = (dir / rel).resolve()
+    if not file.is_relative_to(dir.resolve()):
+        raise PackError(pack, f"{where}: picture path escapes the pack")
+    if file.suffix != ".svg":
+        raise PackError(pack, f"{where}: picture must be an .svg file")
+    try:
+        data = file.read_bytes()
+    except OSError as exc:
+        raise PackError(pack, f"{where}: cannot read picture {rel}: {exc}") from exc
+    if len(data) > PICTURE_MAX_BYTES:
+        raise PackError(pack, f"{where}: picture is over {PICTURE_MAX_BYTES} bytes")
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError as exc:
+        raise PackError(pack, f"{where}: picture is not valid SVG: {exc}") from exc
+    if root.tag not in _SVG_TAGS:
+        raise PackError(pack, f"{where}: picture must be an <svg> document")
+    return data
+
+
 def load_pack(dir: Path) -> Pack:
     dir = Path(dir)
     name = dir.name
@@ -230,6 +260,8 @@ def load_pack(dir: Path) -> Pack:
                 template_path=tpath,
                 template=text,
                 is_contact=is_contact,
+                picture=(_read_picture(dir, name, where, spec["picture"])
+                         if "picture" in spec else None),
             )
             pack.templates[ident] = text
 
@@ -339,6 +371,20 @@ class PackSet:
 
     def subject_type(self, qname: str) -> SubjectType | None:
         return self._types_of(list(self.packs.values())).get(qname)
+
+    def vendor_refs(self, kind_qname: str, fields: dict[str, Any]) -> list[str]:
+        """Subject ids an event's top-level fields reference as a contact type (whoever
+        did the work), in field order, without duplicates."""
+        kind = self.event_kind(kind_qname)
+        props = (kind.fields.get("properties") or {}) if kind is not None else {}
+        out: list[str] = []
+        for name, schema in props.items():
+            target = self.subject_type(schema.get("x-reference") or "")
+            value = fields.get(name)
+            if target is not None and target.is_contact and isinstance(value, str) \
+                    and value not in out:
+                out.append(value)
+        return out
 
     def event_kind(self, qname: str) -> EventKind | None:
         if qname == NOTE_KIND:

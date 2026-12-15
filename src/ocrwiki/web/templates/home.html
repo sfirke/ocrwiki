@@ -1,14 +1,23 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>ocrwiki</h1>
-<dl class="index">
-  <dt><a href="/ingest">Ingest</a></dt>
-  <dd>Upload a receipt, a PDF or a photo, or type a note.</dd>
-  <dt{% if ready_count %} class="pending"{% endif %}><a href="/review">Review</a></dt>
-  <dd{% if ready_count %} class="pending"{% endif %}><span class="fact">{{ ready_count }}</span> proposal{{ "" if ready_count == 1 else "s" }} ready to file.</dd>
-  <dt><a href="/subjects">Subjects</a></dt>
-  <dd>Each thing you keep records on, with its page and history.</dd>
-  <dt><a href="/ledger">Ledger</a></dt>
-  <dd>Every event, by date, with totals.</dd>
-</dl>
+{% include "_flash.html" %}
+{% if ready_count %}
+<p class="pending ready-line"><a href="/review"><span class="fact">{{ ready_count }}</span> proposal{{ "" if ready_count == 1 else "s" }} ready to file.</a></p>
+{% endif %}
+{% if things %}
+<ul class="things">
+  {% for t in things %}
+  <li>
+    <a class="thing-card" href="/subjects/{{ t.subject.id }}">
+      <img src="{{ t.picture }}" alt="" width="96" height="96">
+      <span class="thing-name">{{ t.subject.name }}</span>
+      <small>{{ t.type_label }}</small>
+      <span class="fact">{% for part in t.facts %}<span class="nowrap">{{ part }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>Nothing recorded yet. <a href="/ingest">Ingest</a> a receipt, a PDF or a note to start.</p>
+{% endif %}
 {% endblock %}

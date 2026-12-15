@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import date
 
 import pytest
-from webutil import HASH, NOTE_ID, PDF, seed_event
+from webutil import HASH, NOTE_ID, PDF, add_subjects, seed_event
 
-from ocrwiki.core.model import dump_event, event_path
+from ocrwiki.core.model import Subject, dump_event, event_path
 
 
 # -- ledger ------------------------------------------------------------------------
@@ -224,3 +225,77 @@ def test_csv_bom_and_extra_prefixes(client_with_data):
 def test_ledger_400_is_html_page(client_with_data):
     r = client_with_data.get("/ledger?sort=bogus")
     assert r.status_code == 400 and "text/html" in r.headers["content-type"]
+
+
+# -- inside and breadcrumb ---------------------------------------------------------
+def test_inside_lists_descendants(client_with_data):
+    html = client_with_data.get("/subjects/house").text
+    inside = html[html.index("<h2>Inside</h2>"):html.index("<h2>Events</h2>")]
+    assert 'href="/subjects/furnace"' in inside
+
+
+def test_inside_absent_for_leaf(client_with_data):
+    assert "<h2>Inside</h2>" not in client_with_data.get("/subjects/furnace").text
+
+
+def test_inside_hides_under_archived(client_with_data):
+    add_subjects(client_with_data,
+                 Subject(id="boiler-room", type="home.structure", name="Boiler room",
+                         parent="house", archived=True),
+                 Subject(id="pump", type="home.appliance", name="Pump", parent="boiler-room"))
+    html = client_with_data.get("/subjects/house").text
+    inside = html[html.index("<h2>Inside</h2>"):html.index("<h2>Events</h2>")]
+    assert "Boiler room" not in inside and "Pump" not in inside
+    assert 'href="/subjects/furnace"' in inside
+
+
+def test_inside_of_archived_subject_shows_its_children(client_with_data):
+    add_subjects(client_with_data,
+                 Subject(id="boiler-room", type="home.structure", name="Boiler room",
+                         parent="house", archived=True),
+                 Subject(id="pump", type="home.appliance", name="Pump", parent="boiler-room"))
+    html = client_with_data.get("/subjects/boiler-room").text
+    assert 'href="/subjects/pump"' in html[html.index("<h2>Inside</h2>"):]
+
+
+def test_breadcrumb_starts_at_home(client_with_data):
+    html = client_with_data.get("/subjects/furnace").text
+    crumbs = html[html.index('aria-label="breadcrumb"'):html.index("<h1>")]
+    assert '<a href="/">Home</a>' in crumbs and 'href="/subjects/house"' in crumbs
+
+
+# -- vendors on events -------------------------------------------------------------
+def test_event_row_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/subjects/furnace").text
+    assert 'by <a href="/subjects/acme">Acme Heating</a>' in html
+
+
+def test_ledger_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/ledger").text
+    assert '<a href="/subjects/acme">Acme Heating</a>' in html
+
+
+def test_dangling_vendor_ref_is_dropped(client_with_vendor_event):
+    from ocrwiki.core.registry import Registry
+
+    web = client_with_vendor_event
+    ctx = web.app.state.ocr.ctx
+    path = ctx.root / "subjects" / "subjects.yaml"
+    reg = Registry([s for s in Registry.load(path).subjects if s.id != "acme"])
+    path.write_text(reg.dump())
+    ctx.index.rebuild(ctx.root, ctx.packs)
+    assert web.get("/subjects/furnace").status_code == 200
+    assert "Acme Heating" not in web.get("/ledger").text
+    assert "/subjects/acme" not in web.get("/subjects/furnace").text
+
+
+def test_parent_page_shows_rollup_like_its_card(client_with_data):
+    html = client_with_data.get("/subjects/house").text
+    events = html[html.index("<h2>Events</h2>"):]
+    assert 'href="/ledger?subject=house"' in events
+    plain = re.sub(r"<[^>]+>", "", events)
+    assert "2 events · last 2026-05-01 · $169.99" in plain
+
+
+def test_leaf_page_has_no_rollup(client_with_data):
+    assert "/ledger?subject=furnace" not in client_with_data.get("/subjects/furnace").text

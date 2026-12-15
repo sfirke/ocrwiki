@@ -29,7 +29,6 @@ from ocrwiki.proposals.apply import RepoContext
 from ocrwiki.state import AppState
 from ocrwiki.web.deps import (
     CsrfFailed,
-    CurrentUser,
     LoginRequired,
     csrf_protect,
     load_packs,
@@ -39,7 +38,7 @@ from ocrwiki.web.deps import (
     templates,
 )
 from ocrwiki.web.flash import flash_message
-from ocrwiki.web.routes import auth, edit, files, ingest, ledger, review, subjects
+from ocrwiki.web.routes import auth, edit, files, home, ingest, ledger, review, subjects
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +163,7 @@ def create_app(
     app.include_router(subjects.router)
     app.include_router(ledger.router)
     app.include_router(files.router)
+    app.include_router(home.router)
     app.include_router(ingest.router)
     app.include_router(review.router)
     app.include_router(edit.router)
@@ -171,10 +171,6 @@ def create_app(
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:
         return "ok"
-
-    @app.get("/")
-    def home(request: Request, user: CurrentUser) -> Response:
-        return render(request, "home.html")
 
     return app
 
