@@ -54,13 +54,27 @@ def _kept_subjects(cs: Changeset) -> list[Subject]:
     return [ns.subject for ns in cs.new_subjects if ns.decision != "match"]
 
 
+def _updated(registry: Registry, cs: Changeset) -> Registry:
+    """The committed registry with each subject update replacing the subject of
+    the same id. Updates of unknown subjects, or that would break the registry,
+    are skipped (``invalid_subject`` reports them)."""
+    by_id = {s.id: s for s in registry.subjects}
+    for s in cs.subject_updates:
+        if s.id in by_id:
+            by_id[s.id] = s
+    try:
+        return Registry(by_id.values())
+    except ValueError:
+        return registry
+
+
 def planned_registry(registry: Registry, cs: Changeset) -> Registry:
-    """The committed registry plus every new subject not decided "match", added in
-    the same (topological) order the checks use.
+    """The committed registry, with subject updates applied, plus every new subject
+    not decided "match", added in the same (topological) order the checks use.
 
     Raises ValueError if a new subject clashes or has an unknown parent.
     """
-    reg, skipped = build_registry(registry, _kept_subjects(cs))
+    reg, skipped = build_registry(_updated(registry, cs), _kept_subjects(cs))
     if skipped:
         s, reason = skipped[0]
         raise ValueError(f"new subject {s.id!r}: {reason}")
@@ -82,7 +96,7 @@ def _lenient_registry(
         if ns.decision == "match" and (not ns.match_to or ns.match_to not in registry):
             err(ns.subject.id, f"decided \"match\" but match_to {ns.match_to!r} "
                                "is not an existing subject")
-    reg, skipped = build_registry(registry, _kept_subjects(cs))
+    reg, skipped = build_registry(_updated(registry, cs), _kept_subjects(cs))
     for s, reason in skipped:
         err(s.id, reason)
     for s in _kept_subjects(cs):
@@ -157,6 +171,8 @@ def _plan(
         affected.add(e.subject)
         tree[path] = dump_event(e)
     tree[SUBJECTS_PATH] = reg.dump()
+    for rp in cs.removed_pages:
+        tree.pop(rp.path, None)
 
     page_of = {s.id: reg.page_path(s.id) for s in reg.subjects}
     subject_at = {p: sid for sid, p in page_of.items()}

@@ -27,7 +27,14 @@ from ocrwiki.proposals.apply import (
     keep_document_only,
     recover_interrupted_apply,
 )
-from ocrwiki.proposals.changeset import Changeset, Extracted, NoteFile, PageEdit, RawFile
+from ocrwiki.proposals.changeset import (
+    Changeset,
+    Extracted,
+    NoteFile,
+    PageEdit,
+    PageRemoval,
+    RawFile,
+)
 from ocrwiki.wiki.sections import START
 
 pytestmark = pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs not installed")
@@ -585,3 +592,24 @@ def test_next_approval_retries_failed_push(ctx_with_bad_remote, bare_remote):
     assert second.push.ok
     assert run_git(bare_remote, "rev-parse", "main") == second.sha
     run_git(bare_remote, "merge-base", "--is-ancestor", first.sha, "main")  # raises if not
+
+
+def test_approve_deletes_removed_topic_page(ctx):
+    (ctx.root / "wiki/topics").mkdir(parents=True, exist_ok=True)
+    (ctx.root / "wiki/topics/old.md").write_text("# Old\n")
+    ctx.repo.commit_all("Add topic", AUTHOR)
+    before = ctx.repo.head()
+    base = hashlib.sha256(b"# Old\n").hexdigest()
+    res = approve(ctx, Changeset(removed_pages=[PageRemoval(path="wiki/topics/old.md",
+                                                            base_sha256=base)]),
+                  AUTHOR, "Delete topic: Old")
+    assert commits_since(ctx, before) == 1
+    assert not (ctx.root / "wiki/topics/old.md").exists()
+    assert changed_files(ctx, res.sha) == {"wiki/topics/old.md"}
+    assert not ctx.repo.is_dirty()
+
+
+def test_approve_commits_subject_update(ctx):
+    car = ctx.registry().get("car").model_copy(update={"archived": True})
+    approve(ctx, Changeset(subject_updates=[car]), AUTHOR, "Archive: Car")
+    assert ctx.registry().get("car").archived is True

@@ -12,6 +12,7 @@ from ocrwiki.proposals.changeset import (
     NewSubject,
     NoteFile,
     PageEdit,
+    PageRemoval,
     RawFile,
 )
 from ocrwiki.proposals.checks import (
@@ -524,3 +525,32 @@ def test_rename_retitles_the_new_page_heading(registry, builtin_packs):
     cs.page_edits[0].content = f"# Our place\n{START}\n{END}\n"  # a custom title is kept
     out = cs.rename_new_subject("new-house", "Home", set(), registry, builtin_packs)
     assert out.page_edits[0].content.startswith("# Our place\n")
+
+
+# ------------------------------------------------------------ hand edits
+
+
+def test_planned_tree_applies_subject_update(make_repo, registry, builtin_packs):
+    root = make_repo(subjects=registry.subjects)
+    renamed = registry.get("car").model_copy(update={"name": "Old car", "aliases": ["Car"]})
+    cs = Changeset(subject_updates=[renamed])
+    reg = planned_registry(registry, cs)
+    assert reg.get("car").name == "Old car"
+    assert reg.get("home") == registry.get("home")
+    tree = planned_tree(root, cs, registry, builtin_packs)
+    assert "Old car" in tree["subjects/subjects.yaml"]
+
+
+def test_planned_registry_skips_update_of_unknown_subject(registry):
+    ghost = Subject(id="ghost", type="vehicle.vehicle", name="Ghost")
+    assert "ghost" not in planned_registry(registry, Changeset(subject_updates=[ghost]))
+
+
+def test_planned_tree_drops_removed_page(make_repo, registry, builtin_packs):
+    pages = {"wiki/topics/old.md": "# Old\n", **{
+        registry.page_path(s.id): subject_page(s.name) for s in registry.subjects}}
+    root = make_repo(subjects=registry.subjects, pages=pages)
+    gone = PageRemoval(path="wiki/topics/old.md", base_sha256=sha("# Old\n"))
+    tree = planned_tree(root, Changeset(removed_pages=[gone]), registry, builtin_packs)
+    assert "wiki/topics/old.md" not in tree
+    assert "wiki/car.md" in tree

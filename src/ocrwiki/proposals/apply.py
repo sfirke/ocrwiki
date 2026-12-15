@@ -225,6 +225,10 @@ def _approve_plan(ctx: RepoContext, cs: Changeset) -> tuple[_Plan, set[str]]:
         if rel not in tree and (ctx.root / rel).exists():
             _check_path(ctx.root, rel, TEXT_DIRS)
             plan.deletes.append(rel)
+    for rp in decided.removed_pages:
+        if rp.path not in tree and (ctx.root / rp.path).exists():
+            _check_path(ctx.root, rp.path, ("wiki/",))
+            plan.deletes.append(rp.path)
     sources = {r.ref for r in decided.raw} | {n.ref for n in decided.notes}
     sources |= {ref for e in decided.events for ref in e.sources}
     return plan, sources

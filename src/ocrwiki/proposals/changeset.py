@@ -72,6 +72,11 @@ class PageEdit(BaseModel):
     content: str
 
 
+class PageRemoval(BaseModel):
+    path: str
+    base_sha256: str = Field(pattern=_HASH)
+
+
 class NewSubject(BaseModel):
     subject: Subject
     decision: Literal["pending", "accept", "match"] = "pending"
@@ -157,6 +162,13 @@ class Changeset(BaseModel):
     events: list[Event] = []  # new events, or updates to committed ones (same id)
     page_edits: list[PageEdit] = []
     removed_events: list[EventId] = []  # ids of committed events to delete
+    # committed subjects replaced by id (hand edits: details, archive)
+    subject_updates: list[Subject] = []
+    removed_pages: list[PageRemoval] = []  # topic pages to delete
+    # base hashes: what each change was made against, so a newer change is not
+    # silently overwritten (checked as "stale"); a missing entry is not checked
+    subject_bases: dict[str, str] = {}  # subject id -> subject_sha256
+    event_bases: dict[str, str] = {}  # event id -> sha256 of its committed file
     # who or what the uploader said the source is for (a subject's name); a hint, not a rule
     about: str | None = Field(default=None, max_length=200)
 
