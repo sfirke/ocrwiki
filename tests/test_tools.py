@@ -345,3 +345,51 @@ def test_update_of_pending_event_leaves_sources(ctx):
     tctx.source_refs = [GARDEN_REF, NOTE_REF]
     ok(tctx, "propose_event_update", {"id": new_id, "changes_json": '{"summary": "Carrots"}'})
     assert [(e.summary, e.sources) for e in tctx.cs.events] == [("Carrots", [GARDEN_REF])]
+
+
+def _event_sha(ctx, eid):
+    return hashlib.sha256((ctx.root / f"ledger/events/{eid}.json").read_bytes()).hexdigest()
+
+
+def test_event_update_records_base(ctx, tctx, committed):
+    ok(tctx, "propose_event_update", {"id": committed.id, "changes_json": '{"summary": "x"}'})
+    assert tctx.cs.event_bases == {committed.id: _event_sha(ctx, committed.id)}
+
+
+def test_event_removal_records_base(ctx, tctx, committed):
+    ok(tctx, "propose_event_removal", {"id": committed.id})
+    assert tctx.cs.event_bases == {committed.id: _event_sha(ctx, committed.id)}
+
+
+def test_event_source_records_base(ctx, committed):
+    tctx = ToolContext(ctx=ctx, cs=Changeset(), source_refs=[NEW_REF])
+    ok(tctx, "propose_event_source", {"id": committed.id})
+    assert tctx.cs.event_bases == {committed.id: _event_sha(ctx, committed.id)}
+
+
+def test_new_event_has_no_base(tctx):
+    ok(tctx, "add_event", EVENT)
+    assert tctx.cs.event_bases == {}
+
+
+def test_second_update_keeps_first_base(ctx, tctx, committed):
+    ok(tctx, "propose_event_update", {"id": committed.id, "changes_json": '{"summary": "x"}'})
+    first = _event_sha(ctx, committed.id)
+    (ctx.root / f"ledger/events/{committed.id}.json").write_text("{}")
+    ok(tctx, "propose_event_update", {"id": committed.id, "changes_json": '{"summary": "y"}'})
+    assert tctx.cs.event_bases[committed.id] == first
+
+
+def test_list_subjects_marks_archived(tctx):
+    subs = ok(tctx, "list_subjects", {"query": ""})
+    assert subs[0]["archived"] is False
+
+
+def test_agent_update_after_hand_edit_is_stale(ctx, tctx, committed):
+    from ocrwiki.proposals.checks import run_checks
+
+    ok(tctx, "propose_event_update", {"id": committed.id, "changes_json": '{"summary": "x"}'})
+    path = ctx.root / f"ledger/events/{committed.id}.json"
+    path.write_text(path.read_text().replace("Basil harvest", "Basil harvest (fixed)"))
+    errors = run_checks(ctx.root, tctx.cs, ctx.registry(), ctx.packs)
+    assert "stale" in [e.code for e in errors]

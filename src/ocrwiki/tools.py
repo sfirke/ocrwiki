@@ -157,6 +157,7 @@ def _subject_dict(s: Subject, reg: Registry, pending: bool) -> dict[str, Any]:
         "fields": s.fields,
         "page_path": reg.page_path(s.id),
         "pending": pending,
+        "archived": s.archived,
     }
 
 
@@ -324,8 +325,18 @@ def _event_to_change(tctx: ToolContext, id: str) -> tuple[int | None, Event]:
     return pos, base
 
 
+def _note_event_base(tctx: ToolContext, id: str) -> None:
+    """Record the committed event file's hash the first time the changeset takes
+    the event, so approval fails as stale if the event changes meanwhile."""
+    if id in tctx.cs.event_bases:
+        return
+    data = _safe_file(tctx, event_path(id)).read_bytes()
+    tctx.cs.event_bases[id] = hashlib.sha256(data).hexdigest()
+
+
 def _put_event(tctx: ToolContext, pos: int | None, e: Event) -> None:
     if pos is None:
+        _note_event_base(tctx, e.id)
         tctx.cs.events.append(e)
     else:
         tctx.cs.events[pos] = e
@@ -339,6 +350,7 @@ def propose_event_removal(tctx: ToolContext, id: str) -> dict:
         raise ToolError(f"no such event {id!r}")
     cs.events[:] = [e for e in cs.events if e.id != id]
     if committed and id not in cs.removed_events:
+        _note_event_base(tctx, id)
         cs.removed_events.append(id)
     return {"id": id, "removed": True}
 

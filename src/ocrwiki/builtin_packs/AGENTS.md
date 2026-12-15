@@ -50,6 +50,9 @@ Notes are cited the same way, with their path under `raw/notes/`:
 In events, cite sources by reference, not by link: `sha256:<64 hex digits>` for a document
 and `note:<ulid>` for a note. An event must cite at least one source.
 
+Prose with no citation was written by the owner. Keep it unless a source contradicts it, and
+never add a citation to it that the source doesn't support.
+
 ## Matching subjects
 
 Before proposing a new subject, search the registry.
@@ -65,6 +68,9 @@ Before proposing a new subject, search the registry.
    Pick the most specific sensible parent; leave it empty for a top-level subject.
 5. Use the subject type that fits best, from the types the packs define. Do not invent types.
 6. When a document covers several subjects, write one event per subject.
+7. A subject with `archived: true` was put away (sold, replaced, gone). Prefer an active
+   subject. Attach to an archived subject only when the source is clearly about it (a sale,
+   a disposal, a late bill), and never propose a new subject under an archived one.
 
 ## Slugs and names
 
