@@ -12,12 +12,9 @@ from __future__ import annotations
 import difflib
 import hashlib
 import logging
-import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -28,9 +25,14 @@ from ocrwiki.appdb import Proposal, User
 from ocrwiki.core.model import Event, event_path, load_event
 from ocrwiki.core.registry import Registry
 from ocrwiki.datarepo.git import GitError
-from ocrwiki.hand_edit import apply_error_text, commit_author, commit_message
+from ocrwiki.hand_edit import (
+    MAX_NAME_CHARS,
+    apply_error_text,
+    commit_author,
+    commit_message,
+    edit_event_values,
+)
 from ocrwiki.ingest import _accept_lock, proceed_item
-from ocrwiki.packs.loader import MONEY_AMOUNT_PATTERN
 from ocrwiki.proposals.apply import (
     ApplyError,
     ApplyResult,
@@ -42,6 +44,7 @@ from ocrwiki.proposals.changeset import Changeset, PageEdit, build_registry
 from ocrwiki.proposals.checks import CheckError, decide, planned_tree
 from ocrwiki.state import AppState
 from ocrwiki.web.deps import CurrentUser, get_state, record_push, redirect, render
+from ocrwiki.web.event_edit import event_row
 from ocrwiki.web.flash import flash_url
 
 log = logging.getLogger(__name__)
@@ -49,10 +52,6 @@ router = APIRouter()
 
 OPEN_STATUSES = ("working", "ready", "failed")
 IMAGE_EXTS = frozenset({"jpg", "png", "heic", "webp"})
-DEFAULT_CURRENCY = "USD"
-MAX_NAME_CHARS = 200
-MAX_SUMMARY_CHARS = 500
-_AMOUNT = re.compile(MONEY_AMOUNT_PATTERN)
 
 NOT_APPROVABLE = "This proposal can't be approved yet; fix the problems listed below"
 INVALID_EDIT = "Fix the highlighted field, or reload the page to discard the edit"
@@ -157,26 +156,6 @@ def _new_subjects(registry: Registry, cs: Changeset, errors: dict[str, str]) -> 
     return out
 
 
-def event_row(state: AppState, e: Event, form: dict[str, str] | None = None,
-              errors: dict[str, str] | None = None) -> dict[str, Any]:
-    kind = state.ctx.packs.event_kind(e.kind)
-    amount_field = kind.amount_field if kind is not None else None
-    money = e.fields.get(amount_field) if amount_field else None
-    money = money if isinstance(money, dict) else {}
-    values = {"date": e.date.isoformat(), "summary": e.summary,
-              "amount": str(money.get("amount") or ""), "category": e.category or ""}
-    values.update(form or {})
-    return {
-        "id": e.id,
-        "change": _change_label(state, e),
-        "kind": kind.label if kind is not None else e.kind,
-        "amount_field": amount_field,
-        "currency": money.get("currency") or DEFAULT_CURRENCY,
-        "vals": values,
-        "errors": errors or {},
-    }
-
-
 def _change_label(state: AppState, e: Event) -> str | None:
     """How the event changes the ledger, when it is already there: None for a new event."""
     path = state.ctx.root / event_path(e.id)
@@ -202,7 +181,8 @@ def _event_groups(state: AppState, cs: Changeset, decided: Changeset,
         g = groups.setdefault(e.subject, {"id": e.subject,
                                           "name": names.get(e.subject, e.subject),
                                           "rows": []})
-        row = (rows or {}).get(e.id) or event_row(state, stored.get(e.id, e))
+        ev = stored.get(e.id, e)
+        row = (rows or {}).get(e.id) or event_row(state, ev, change=_change_label(state, ev))
         g["rows"].append(row)
     return list(groups.values())
 
@@ -407,49 +387,6 @@ def decide_subject(
 
 
 # -- event edits ----------------------------------------------------------------------
-def _edit_event(state: AppState, e: Event, form: dict[str, str]
-                ) -> tuple[Event | None, dict[str, str]]:
-    """``e`` with the submitted values, or the errors to show (nothing invalid is
-    ever stored)."""
-    data = e.model_dump(mode="json")
-    errors: dict[str, str] = {}
-    if "date" in form:
-        try:
-            data["date"] = date.fromisoformat(form["date"].strip()).isoformat()
-        except ValueError:
-            errors["date"] = "Enter a date as YYYY-MM-DD"
-    if "summary" in form:
-        summary = " ".join(form["summary"].split())[:MAX_SUMMARY_CHARS]
-        if summary:
-            data["summary"] = summary
-        else:
-            errors["summary"] = "Enter a summary"
-    if "category" in form:
-        cat = form["category"].strip()
-        if not cat:
-            data["category"] = None
-        elif cat in state.ctx.packs.categories() or cat == e.category:
-            data["category"] = cat
-        else:
-            errors["category"] = "Pick a category from the list"
-    kind = state.ctx.packs.event_kind(e.kind)
-    field = kind.amount_field if kind is not None else None
-    if "amount" in form and field:
-        raw = form["amount"].strip().replace(",", "").removeprefix("$")
-        old = data["fields"].get(field)
-        currency = old.get("currency") if isinstance(old, dict) else None
-        if not raw:
-            data["fields"].pop(field, None)
-        elif not _AMOUNT.match(raw):
-            errors["amount"] = "Enter an amount like 12.50"
-        else:
-            data["fields"][field] = {"amount": f"{Decimal(raw):.2f}",
-                                     "currency": currency or DEFAULT_CURRENCY}
-    if errors:
-        return None, errors
-    return Event.model_validate(data), {}
-
-
 @router.post("/review/{pid}/event/{eid}")
 def edit_event(
     request: Request, pid: int, eid: str, user: CurrentUser,
@@ -470,11 +407,13 @@ def edit_event(
         pos = next((i for i, e in enumerate(cs.events) if e.id == eid), None)
         if pos is None:
             raise HTTPException(404, "No such event in this proposal")
-        updated, errors = _edit_event(state, cs.events[pos], form)
+        updated, errors = edit_event_values(state.ctx.packs, cs.events[pos], form)
         if updated is not None:
             cs.events[pos] = updated
             _save(state, pid, cs)
-    row = event_row(state, updated or cs.events[pos], form if errors else None, errors)
+    shown = updated or cs.events[pos]
+    row = event_row(state, shown, form if errors else None, errors,
+                    change=_change_label(state, shown))
     if not request.headers.get("HX-Request"):
         if errors:
             return _review_page(request, state, _get(state, pid), status_code=400,

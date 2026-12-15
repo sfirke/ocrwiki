@@ -7,62 +7,9 @@ import io
 from datetime import date
 
 import pytest
+from webutil import HASH, NOTE_ID, PDF, seed_event
 
-from ocrwiki.core.model import Subject, dump_event, event_path
-from ocrwiki.core.registry import Registry
-
-HASH = "ab" * 32
-NOTE_ID = "01HZX3Q9V5K2M8N4P6R7S9T0WA"
-PDF = b"%PDF-1.4 test\n"
-FURNACE_PAGE = f"""# Furnace
-
-See the [house](../house.md), the [invoice](../../raw/{HASH}.pdf) and
-the [note](../../raw/notes/{NOTE_ID}.md), or the [topic](../topics/heating.md).
-"""
-
-
-def _event(**kw):
-    from helpers import make_event
-
-    base = dict(subject="furnace", kind="home.service", category="home.hvac",
-                sources=[f"sha256:{HASH}"],
-                fields={"cost": {"amount": "120.00", "currency": "USD"}})
-    base.update(kw)
-    return make_event(**base)
-
-
-@pytest.fixture
-def client_with_data(client_logged_in):
-    web = client_logged_in
-    ctx = web.app.state.ocr.ctx
-    root = ctx.root
-    reg = Registry([
-        Subject(id="house", type="home.property", name="House"),
-        Subject(id="furnace", type="home.appliance", name="Furnace", parent="house",
-                aliases=["boiler"]),
-    ])
-    (root / "subjects").mkdir(exist_ok=True)
-    (root / "subjects" / "subjects.yaml").write_text(reg.dump())
-    (root / "wiki" / "house").mkdir(parents=True, exist_ok=True)
-    (root / "wiki" / "topics").mkdir(exist_ok=True)
-    (root / "wiki" / "house.md").write_text("# House\n")
-    (root / "wiki" / "house" / "furnace.md").write_text(FURNACE_PAGE)
-    (root / "wiki" / "topics" / "heating.md").write_text("# Heating\n\nAbout heating.\n")
-    (root / "raw" / "notes").mkdir(parents=True, exist_ok=True)
-    (root / "raw" / f"{HASH}.pdf").write_bytes(PDF)
-    (root / "raw" / "notes" / f"{NOTE_ID}.md").write_text("<script>alert(1)</script>\nnote\n")
-    (root / "ledger" / "events").mkdir(parents=True, exist_ok=True)
-    events = [
-        _event(date=date(2026, 3, 1), summary="Tune-up"),
-        _event(date=date(2026, 5, 1), summary="Filter swap",
-               fields={"cost": {"amount": "49.99", "currency": "USD"}}),
-    ]
-    for e in events:
-        (root / event_path(e.id)).write_text(dump_event(e))
-    ctx.index.rebuild(root, ctx.packs)
-    ctx.repo.commit_all("seed <b>data</b>", "Tester <tester@example.com>")
-    web.root = root
-    return web
+from ocrwiki.core.model import dump_event, event_path
 
 
 # -- ledger ------------------------------------------------------------------------
@@ -102,7 +49,7 @@ def test_ledger_filters(client_with_data):
 def test_ledger_csv_and_formula_neutralised(client_with_data):
     web = client_with_data
     state = web.app.state.ocr
-    e = _event(date=date(2026, 6, 1), summary='=HYPERLINK("http://x")', fields={})
+    e = seed_event(date=date(2026, 6, 1), summary='=HYPERLINK("http://x")', fields={})
     (web.root / event_path(e.id)).write_text(dump_event(e))
     state.ctx.index.rebuild(web.root, state.ctx.packs)
     r = web.get("/ledger.csv")
@@ -264,7 +211,7 @@ def test_csv_bom_and_extra_prefixes(client_with_data):
     web = client_with_data
     state = web.app.state.ocr
     for i, summary in enumerate(["\nx", "＝cmd"]):
-        e = _event(date=date(2026, 7, 1 + i), summary=summary, fields={})
+        e = seed_event(date=date(2026, 7, 1 + i), summary=summary, fields={})
         (web.root / event_path(e.id)).write_text(dump_event(e))
     state.ctx.index.rebuild(web.root, state.ctx.packs)
     r = web.get("/ledger.csv")

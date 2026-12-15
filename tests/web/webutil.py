@@ -61,3 +61,30 @@ def do_setup(client: TestClient, token: str, packs=("home", "vehicle"), **overri
     }
     data.update(overrides)
     return client.post("/setup", data=data, follow_redirects=False)
+
+
+# -- seeded data (client_with_data) ------------------------------------------------
+HASH = "ab" * 32
+NOTE_ID = "01HZX3Q9V5K2M8N4P6R7S9T0WA"
+PDF = b"%PDF-1.4 test\n"
+FURNACE_PAGE = f"""# Furnace
+
+See the [house](../house.md), the [invoice](../../raw/{HASH}.pdf) and
+the [note](../../raw/notes/{NOTE_ID}.md), or the [topic](../topics/heating.md).
+
+<!-- ledger:start -->
+_No events yet._
+<!-- ledger:end -->
+"""
+
+
+def seed_event(**kw):
+    from helpers import make_event
+
+    base = dict(subject="furnace", kind="home.service", category="home.hvac",
+                sources=[f"sha256:{HASH}"],
+                fields={"cost": {"amount": "120.00", "currency": "USD"}})
+    base.update(kw)
+    return make_event(**base)
+
+

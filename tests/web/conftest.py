@@ -7,9 +7,24 @@ and is signed in; ``csrf`` is its session CSRF token. Helpers (``csrf_token``,
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from fastapi.testclient import TestClient
-from webutil import csrf_token, do_setup, make_settings, new_setup_token
+from webutil import (
+    FURNACE_PAGE,
+    HASH,
+    NOTE_ID,
+    PDF,
+    csrf_token,
+    do_setup,
+    make_settings,
+    new_setup_token,
+    seed_event,
+)
+
+from ocrwiki.core.model import Subject, dump_event, event_path
+from ocrwiki.core.registry import Registry
 
 
 @pytest.fixture
@@ -41,3 +56,37 @@ def client_logged_in(client, setup_token):
 @pytest.fixture
 def csrf(client_logged_in) -> str:
     return csrf_token(client_logged_in)
+
+
+@pytest.fixture
+def client_with_data(client_logged_in):
+    web = client_logged_in
+    ctx = web.app.state.ocr.ctx
+    root = ctx.root
+    reg = Registry([
+        Subject(id="house", type="home.property", name="House"),
+        Subject(id="furnace", type="home.appliance", name="Furnace", parent="house",
+                aliases=["boiler"]),
+    ])
+    (root / "subjects").mkdir(exist_ok=True)
+    (root / "subjects" / "subjects.yaml").write_text(reg.dump())
+    (root / "wiki" / "house").mkdir(parents=True, exist_ok=True)
+    (root / "wiki" / "topics").mkdir(exist_ok=True)
+    (root / "wiki" / "house.md").write_text("# House\n")
+    (root / "wiki" / "house" / "furnace.md").write_text(FURNACE_PAGE)
+    (root / "wiki" / "topics" / "heating.md").write_text("# Heating\n\nAbout heating.\n")
+    (root / "raw" / "notes").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / f"{HASH}.pdf").write_bytes(PDF)
+    (root / "raw" / "notes" / f"{NOTE_ID}.md").write_text("<script>alert(1)</script>\nnote\n")
+    (root / "ledger" / "events").mkdir(parents=True, exist_ok=True)
+    events = [
+        seed_event(date=date(2026, 3, 1), summary="Tune-up"),
+        seed_event(date=date(2026, 5, 1), summary="Filter swap",
+               fields={"cost": {"amount": "49.99", "currency": "USD"}}),
+    ]
+    for e in events:
+        (root / event_path(e.id)).write_text(dump_event(e))
+    ctx.index.rebuild(root, ctx.packs)
+    ctx.repo.commit_all("seed <b>data</b>", "Tester <tester@example.com>")
+    web.root = root
+    return web
