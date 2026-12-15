@@ -24,23 +24,17 @@
 <p>This subject has no page yet.</p>
 {% endif %}
 <h2>Events</h2>
-{% if events %}
-<table>
-  <thead><tr><th>Date</th><th>Kind</th><th>Summary</th><th>Sources</th></tr></thead>
+{% if rows %}
+{% set row_base = "/subjects/" ~ subject.id %}
+<table class="events">
+  <thead><tr><th>Date</th><th>Kind</th><th>Summary</th><th>Amount</th><th>Category</th><th>Sources</th><th></th></tr></thead>
   <tbody>
-    {% for e, kind_label, sources in events %}
-    <tr>
-      <td class="fact">{{ e.date.isoformat() }}</td>
-      <td>{{ kind_label }}</td>
-      <td>{{ e.summary }}</td>
-      <td>{% for ref, url in sources %}{% if url %}<a class="fact" href="{{ url }}">{{ ref[:14] }}</a>{% else %}<span class="fact">{{ ref }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
-    </tr>
-    {% endfor %}
+    {% for r in rows %}{% include "_event_row.html" %}{% endfor %}
   </tbody>
 </table>
 {% else %}
 <p>No events recorded yet.</p>
 {% endif %}
-{% if edit_url %}<p class="page-actions"><a href="{{ edit_url }}">Edit page</a></p>{% endif %}
+<p class="page-actions">{% if edit_url %}<a href="{{ edit_url }}">Edit page</a> · {% endif %}<a href="/subjects/{{ subject.id }}/details">Edit details</a></p>
 {% include "_history.html" %}
 {% endblock %}

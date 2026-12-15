@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Remove event · ocrwiki{% endblock %}
+{% block content %}
+<h1>Remove this event?</h1>
+<p><span class="fact">{{ event.date.isoformat() }}</span> — {{ event.summary }}</p>
+<p>Its source document stays filed.</p>
+<form method="post" action="/subjects/{{ subject.id }}/event/{{ event.id }}/remove">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <input type="hidden" name="base" value="{{ base }}">
+  <p><button type="submit">Remove event</button> <a href="/subjects/{{ subject.id }}">Cancel</a></p>
+</form>
+{% endblock %}

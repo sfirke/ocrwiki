@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ subject.name }} · ocrwiki{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb">
+  <ul><li><a href="/subjects/{{ subject.id }}">{{ subject.name }}</a></li></ul>
+</nav>
+<h1>Edit {{ subject.name }}</h1>
+{% for problem in problems %}<p class="error" role="alert">{{ problem }}</p>{% endfor %}
+<form method="post" action="/subjects/{{ subject.id }}/details" class="subject-details">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <input type="hidden" name="base_sha256" value="{{ base_sha256 }}">
+  <label>Name
+    <input name="name" value="{{ vals.name }}"{% if errors.name %} aria-invalid="true"{% endif %}>
+  </label>
+  {% if errors.name %}<small class="field-error">{{ errors.name }}</small>{% endif %}
+  <label>Also called (one name per line)
+    <textarea name="aliases" rows="3">{{ vals.aliases }}</textarea>
+  </label>
+  {% for f in field_inputs %}
+  <label>{{ f.name }}
+    {% if f.kind == "json" %}
+    <textarea name="field.{{ f.name }}" rows="3"{% if errors[f.name] %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+    {% else %}
+    <input name="field.{{ f.name }}" value="{{ f.value }}"{% if f.kind in ("number", "integer") %} inputmode="decimal"{% elif f.kind == "date" %} type="date"{% endif %}{% if errors[f.name] %} aria-invalid="true"{% endif %}>
+    {% endif %}
+  </label>
+  {% if errors[f.name] %}<small class="field-error">{{ errors[f.name] }}</small>{% endif %}
+  {% endfor %}
+  <p><button type="submit">Save</button> <a href="/subjects/{{ subject.id }}">Cancel</a></p>
+</form>
+{% endblock %}

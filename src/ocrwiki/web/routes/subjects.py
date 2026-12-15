@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -10,9 +11,10 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from ocrwiki.core.model import Subject
+from ocrwiki.core.model import Subject, event_path
 from ocrwiki.core.registry import Registry
 from ocrwiki.web.deps import CurrentUser, get_state, render
+from ocrwiki.web.event_edit import event_row
 from ocrwiki.web.htmx import wants_partial
 from ocrwiki.wiki.render import render_page
 
@@ -93,36 +95,42 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _kind_label(packs, qname: str) -> str:
-    """The pack's label for an event kind ("Service"), as the ledger shows it; the
-    qualified name if no enabled pack defines the kind."""
-    kind = packs.event_kind(qname)
-    return kind.label if kind else qname
-
-
-@router.get("/subjects/{subject_id}", response_class=HTMLResponse)
-def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Response:
-    state = get_state(request)
+def subject_context(state, subject_id: str,
+                    rows: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """The subject page's template context, or None for an unknown subject. ``rows``
+    replaces the editable rows of some events (a refused edit, with its errors)."""
     registry = state.ctx.registry()
     subject = registry.get(subject_id)
     if subject is None:
-        return error_page(request, "Not found", "No such subject.", 404)
+        return None
     page_path = registry.page_path(subject_id)
     text = _read_text(state.ctx.root / page_path)
     body = render_page(text, page_path, make_link_map(registry)) if text is not None else None
-    events = state.ctx.index.events_for(subject_id)
-    packs = state.ctx.packs
-    context = {
+    out_rows = []
+    for e in state.ctx.index.events_for(subject_id):
+        f = state.ctx.root / event_path(e.id)
+        base = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
+        row = (rows or {}).get(e.id) or event_row(state, e, base=base)
+        row["sources"] = [(r, source_url(r)) for r in e.sources]
+        out_rows.append(row)
+    return {
         "subject": subject,
         "ancestors": registry.ancestors(subject_id),
         "body": body,
-        "events": [(e, _kind_label(packs, e.kind), [(r, source_url(r)) for r in e.sources])
-                   for e in events],
+        "rows": out_rows,
+        "categories": state.ctx.packs.categories(),
         "history": state.ctx.repo.log_for(page_path, HISTORY_LINES),
         "page_path": page_path,
         "edit_url": f"/subjects/{subject_id}/edit" if text is not None else None,
         "fields": sorted(subject.fields.items()),
     }
+
+
+@router.get("/subjects/{subject_id}", response_class=HTMLResponse)
+def subject_page(subject_id: str, request: Request, user: CurrentUser) -> Response:
+    context = subject_context(get_state(request), subject_id)
+    if context is None:
+        return error_page(request, "Not found", "No such subject.", 404)
     return render(request, "subject.html", context)
 
 

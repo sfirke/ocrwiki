@@ -8,7 +8,7 @@ import re
 import subprocess
 
 import pytest
-from webutil import csrf_token
+from webutil import HASH, csrf_token
 
 from ocrwiki.hand_edit import DIRTY, STALE
 from ocrwiki.proposals.changeset import Changeset, PageEdit
@@ -163,3 +163,126 @@ def test_overlap_notice_names_ready_proposal(web):
 
 def _sha(path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ------------------------------------------------------------------ subject details
+
+
+def _subject(web, sid):
+    from ocrwiki.core.registry import Registry
+
+    return Registry.load(web.root / "subjects/subjects.yaml").get(sid)
+
+
+def test_rename_subject_commits_alias_and_title(web):
+    r = web.get("/subjects/furnace/details")
+    assert r.status_code == 200
+    base = field(r.text, "base_sha256")
+    page = web.root / FURNACE
+    r = post(web, "/subjects/furnace/details", name="Old furnace", aliases="boiler",
+             base_sha256=base)
+    assert r.status_code == 303, r.text
+    s = _subject(web, "furnace")
+    assert (s.name, s.aliases) == ("Old furnace", ["boiler", "Furnace"])
+    assert page.read_text().startswith("# Old furnace\n")
+    assert git(web.root, "log", "-1", "--format=%s") == "Edit subject: Old furnace"
+
+
+def test_details_sets_pack_fields(web):
+    base = field(web.get("/subjects/furnace/details").text, "base_sha256")
+    r = post(web, "/subjects/furnace/details", name="Furnace", aliases="boiler",
+             base_sha256=base, **{"field.make": "Acme", "field.installed": "2019-10-01"})
+    assert r.status_code == 303, r.text
+    assert _subject(web, "furnace").fields == {"make": "Acme", "installed": "2019-10-01"}
+
+
+def test_details_bad_field_value_400_keeps_input(web):
+    base = field(web.get("/subjects/furnace/details").text, "base_sha256")
+    before = head(web.root)
+    r = post(web, "/subjects/furnace/details", name="Furnace", aliases="boiler",
+             base_sha256=base, **{"field.installed": "last fall"})
+    assert r.status_code == 400 and "last fall" in r.text
+    assert head(web.root) == before
+
+
+def test_details_blank_name_400_keeps_input(web):
+    base = field(web.get("/subjects/furnace/details").text, "base_sha256")
+    r = post(web, "/subjects/furnace/details", name="  ", aliases="kept alias",
+             base_sha256=base)
+    assert r.status_code == 400
+    assert "Enter a name" in r.text and "kept alias" in r.text
+
+
+def test_details_stale(web):
+    base = field(web.get("/subjects/furnace/details").text, "base_sha256")
+    assert post(web, "/subjects/furnace/details", name="Furnace", aliases="boiler\nheater",
+                base_sha256=base).status_code == 303
+    r = post(web, "/subjects/furnace/details", name="Furnace", aliases="other",
+             base_sha256=base)
+    assert r.status_code == 409 and STALE in html.unescape(r.text)
+
+
+# ------------------------------------------------------------------ events
+
+
+def _events(web):
+    from ocrwiki.core.model import load_event
+
+    out = {}
+    for f in (web.root / "ledger/events").glob("*.json"):
+        e = load_event(f.read_text())
+        out[e.summary] = (e, _sha(f))
+    return out
+
+
+def test_subject_page_has_editable_rows_with_sources(web):
+    page = web.get("/subjects/furnace").text
+    e, _ = _events(web)["Tune-up"]
+    assert f'action="/subjects/furnace/event/{e.id}"' in page
+    assert f'href="/subjects/furnace/event/{e.id}/remove"' in page
+    assert "/files/" in page  # sources still linked
+
+
+def test_edit_event_amount_from_subject_page(web):
+    e, base = _events(web)["Tune-up"]
+    r = post(web, f"/subjects/furnace/event/{e.id}", date="2026-03-01", summary="Tune-up",
+             amount="150.00", category="home.hvac", base=base)
+    assert r.status_code == 303, r.text
+    assert "Total: $199.99" in web.get("/ledger").text
+    assert git(web.root, "log", "-1", "--format=%s") == "Edit event: Tune-up"
+
+
+def test_edit_event_field_error_400(web):
+    e, base = _events(web)["Tune-up"]
+    r = post(web, f"/subjects/furnace/event/{e.id}", date="March", summary="Tune-up",
+             amount="120.00", category="home.hvac", base=base)
+    assert r.status_code == 400 and "Enter a date as YYYY-MM-DD" in r.text
+
+
+def test_remove_event_from_subject_page_keeps_raw(web):
+    e, base = _events(web)["Tune-up"]
+    confirm = web.get(f"/subjects/furnace/event/{e.id}/remove")
+    assert confirm.status_code == 200 and "Its source document stays filed" in confirm.text
+    r = post(web, f"/subjects/furnace/event/{e.id}/remove",
+             base=field(confirm.text, "base"))
+    assert r.status_code == 303
+    assert "Tune-up" not in _events(web)
+    assert (web.root / f"raw/{HASH}.pdf").is_file()
+    assert git(web.root, "log", "-1", "--format=%s") == "Remove event: Tune-up"
+
+
+def test_event_edit_stale(web):
+    e, base = _events(web)["Tune-up"]
+    path = web.root / f"ledger/events/{e.id}.json"
+    path.write_text(path.read_text().replace("Tune-up", "Tune-up (fixed)"))
+    web.app.state.ocr.ctx.repo.commit_all("fix outside", "Tester <tester@example.com>")
+    r = post(web, f"/subjects/furnace/event/{e.id}", date="2026-03-01", summary="Mine",
+             amount="120.00", category="home.hvac", base=base)
+    assert r.status_code == 409 and STALE in html.unescape(r.text)
+
+
+def test_event_of_other_subject_404(web):
+    e, base = _events(web)["Tune-up"]
+    r = post(web, f"/subjects/house/event/{e.id}", date="2026-03-01", summary="x",
+             amount="", category="", base=base)
+    assert r.status_code == 404

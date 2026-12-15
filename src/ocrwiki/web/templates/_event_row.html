@@ -27,7 +27,19 @@
     </select>
     {% if r.errors.category %}<small class="field-error">{{ r.errors.category }}</small>{% endif %}
   </td>
+  {% if r.sources is defined %}
+  <td>{% for ref, url in r.sources %}{% if url %}<a class="fact" href="{{ url }}">{{ ref[:14] }}</a>{% else %}<span class="fact">{{ ref }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+  {% endif %}
   <td class="row-actions">
+    {% if row_base is defined %}
+    <form id="ev-{{ r.id }}" method="post" action="{{ row_base }}/event/{{ r.id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="base" value="{{ r.base }}">
+      <button type="submit">Save</button>
+    </form>
+    <a href="{{ row_base }}/event/{{ r.id }}/remove">Remove</a>
+    {% if r.problem %}<small class="field-error">{{ r.problem }}</small>{% endif %}
+    {% else %}
     <form id="ev-{{ r.id }}" method="post" action="/review/{{ p.id }}/event/{{ r.id }}"
           hx-post="/review/{{ p.id }}/event/{{ r.id }}" hx-target="#row-{{ r.id }}" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -38,5 +50,6 @@
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <button type="submit">Remove</button>
     </form>
+    {% endif %}
   </td>
 </tr>
