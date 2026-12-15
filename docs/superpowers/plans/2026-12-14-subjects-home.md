@@ -294,3 +294,72 @@ Expected: all PASS. Fix any existing test that asserted the `Subjects` crumb.
 git add src/ocrwiki/web tests/web/test_subjects_ledger.py
 git commit -m "Show what's inside a subject and start breadcrumbs at Home"
 ```
+
+---
+
+### Task 5: Show who did the work on event rows and in the Ledger
+
+Vendors leave the home page, so they come up where an owner cares about them: next to the work they did.
+
+**Files:**
+- Modify: `src/ocrwiki/packs/loader.py` (`PackSet`)
+- Modify: `src/ocrwiki/index.py` (`EventRow` gains `fields`)
+- Modify: `src/ocrwiki/web/event_edit.py` (`event_row` adds `vendors`)
+- Modify: `src/ocrwiki/web/templates/_event_row.html` (Kind cell)
+- Modify: `src/ocrwiki/web/routes/ledger.py`, `src/ocrwiki/web/templates/_ledger_table.html` (Summary cell)
+- Test: `tests/packs/test_loader.py`, `tests/web/test_subjects_ledger.py`
+
+**Interfaces:**
+- Produces: `PackSet.vendor_refs(kind_qname: str, fields: dict[str, Any]) -> list[str]`. It returns the subject ids in the event's top-level fields whose schema has an `x-reference` to a contact type (`subject_type(target).is_contact`), in field order, without duplicates. An unknown kind returns `[]`.
+- Produces: `EventRow.fields: dict[str, Any]` (default `{}`), filled from the event JSON that `ledger()` already loads.
+- Produces: the `event_row(...)["vendors"]` and Ledger row `vendors` values, each a `list[tuple[str, str]]` of `(subject id, name)`. A referenced id missing from the registry is dropped.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_vendor_refs(builtin_packs):
+    assert builtin_packs.vendor_refs("home.repair", {"contractor": "acme", "cost": {}}) == ["acme"]
+    assert builtin_packs.vendor_refs("vehicle.service", {"shop": "dt"}) == ["dt"]
+    assert builtin_packs.vendor_refs("home.repair", {}) == []
+    assert builtin_packs.vendor_refs("nope.kind", {"contractor": "acme"}) == []
+```
+
+```python
+# client_with_data, plus a home.contractor "acme" (Acme Heating) and a third furnace
+# event of kind home.repair with fields {"contractor": "acme"}; rebuild the index
+def test_event_row_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/subjects/furnace").text
+    assert 'by <a href="/subjects/acme">Acme Heating</a>' in html
+
+def test_ledger_shows_vendor(client_with_vendor_event):
+    html = client_with_vendor_event.get("/ledger").text
+    assert '<a href="/subjects/acme">Acme Heating</a>' in html
+
+def test_dangling_vendor_ref_is_dropped(client_with_vendor_event):
+    # rewrite subjects.yaml without acme, rebuild the index
+    assert client_with_vendor_event.get("/subjects/furnace").status_code == 200
+    assert "Acme Heating" not in client_with_vendor_event.get("/ledger").text
+```
+
+Put `client_with_vendor_event` in `tests/web/conftest.py`, built on `client_with_data`.
+
+- [ ] **Step 2: Run them and check they fail**
+
+Run: `uv run pytest tests/packs/test_loader.py tests/web/test_subjects_ledger.py -k vendor -v`
+Expected: FAIL
+
+- [ ] **Step 3: Implement it**
+
+`vendor_refs` looks up `event_kind(kind).fields["properties"]`. `event_row` maps the ids through `state.ctx.registry()`. The ledger route builds a `vendors` value for each row the same way, passing `r.kind` and `r.fields`. In `_event_row.html`, add `<br><small>by <a href="/subjects/{id}">{name}</a></small>` to the Kind cell (several vendors joined with ", "); this appears in Review too, which is intended. In `_ledger_table.html`, add `<small>· <a …>{name}</a></small>` after the summary. Leave the CSV export unchanged.
+
+- [ ] **Step 4: Run the full suite and check it passes**
+
+Run: `uv run pytest -q`
+Expected: all PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/ocrwiki tests
+git commit -m "Show the vendor on event rows and in the Ledger"
+```
