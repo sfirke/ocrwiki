@@ -1,7 +1,7 @@
 # Home page: your things first
 
 Date: 2026-12-14
-Status: draft
+Status: approved
 
 ## Intent
 
@@ -71,8 +71,9 @@ are grouped together lower on the page and never sit next to the house and the c
   `picture: pictures/<name>.svg`. The loader reads it and checks that it is a
   plain SVG, then `PackSet` serves it. The built-in packs ship `home.property`
   (a house) and `vehicle.vehicle` (a car). A type without a picture gets an
-  engine fallback: a folder drawing. SVGs are inlined with `currentColor`
-  strokes, so they print in ink.
+  engine fallback: a folder drawing. Pictures are served from
+  `/pictures/<type>.svg` and shown with `<img>`, never inlined, so a pack
+  SVG (later possibly AI-drafted) can't run script; strokes use the ink color.
 - **Facts line:** for each top-level thing, `index.ledger(LedgerFilter(subject=id,
   include_descendants=True))` gives the event count, latest date and totals, with
   amounts formatted the way the Ledger formats them. A thing with no events shows
