@@ -12,3 +12,6 @@ build/
 # Local secrets and personal test documents
 .env
 sam_test_docs/
+
+# Runtime data repo (the app's own nested git repo; mounted at /data in Docker)
+/data/
