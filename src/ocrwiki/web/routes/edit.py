@@ -28,6 +28,8 @@ from ocrwiki.hand_edit import (
     event_removal_changeset,
     overlapping_proposals,
     page_changeset,
+    topic_delete_changeset,
+    topic_new_changeset,
     unarchive_changeset,
 )
 from ocrwiki.proposals.changeset import Changeset
@@ -424,3 +426,76 @@ async def _archive(sid: str, request: Request, user: User, *, archive: bool) -> 
     prefix = "Archive" if archive else "Unarchive"
     return save(request, state, user, cs, commit_message(prefix, subject.name),
                 f"/subjects/{sid}", refused)
+
+
+# ------------------------------------------------------------------ topic pages
+
+
+def _topic_new_form(request: Request, *, title: str = "", body: str = "",
+                    errors: dict[str, str] | None = None, problems: list[str] | None = None,
+                    status: int = 200) -> Response:
+    return render(request, "topic_new.html", {
+        "title": title, "body": body, "errors": errors or {}, "problems": problems or [],
+    }, status_code=status)
+
+
+@router.get("/new/topic")
+def topic_new_form(request: Request, user: CurrentUser) -> Response:
+    return _topic_new_form(request)
+
+
+@router.post("/new/topic")
+def topic_new_save(request: Request, user: CurrentUser,
+                   title: Annotated[str, Form()] = "",
+                   body: Annotated[str, Form()] = "") -> Response:
+    state = get_state(request)
+
+    def refused(problems: list[str], status: int,
+                errors: dict[str, str] | None = None) -> Response:
+        return _topic_new_form(request, title=title, body=body, errors=errors,
+                               problems=problems, status=status)
+
+    try:
+        cs, path = topic_new_changeset(state.ctx.root, title, body)
+    except EditError as exc:
+        return refused([], 400, exc.errors)
+    url = "/topics/" + path.removeprefix("wiki/topics/").removesuffix(".md")
+    return save(request, state, user, cs,
+                commit_message("New topic", cs.page_edits[0].content[2:].split("\n")[0]),
+                url, refused)
+
+
+@router.get("/delete/topic/{path:path}")
+def topic_delete_form(path: str, request: Request, user: CurrentUser) -> Response:
+    state = get_state(request)
+    found = topic_file(state.ctx.root, path)
+    if found is None:
+        return _not_found(request, "topic")
+    page_path, text = found
+    return render(request, "topic_delete_confirm.html", {
+        "title": _title(text, path), "path": path, "problems": [],
+        "base_sha256": _sha((state.ctx.root / page_path).read_bytes()),
+    })
+
+
+@router.post("/delete/topic/{path:path}")
+def topic_delete(path: str, request: Request, user: CurrentUser,
+                 base_sha256: Annotated[str, Form()] = "") -> Response:
+    state = get_state(request)
+    found = topic_file(state.ctx.root, path)
+    if found is None:
+        return _not_found(request, "topic")
+    page_path, text = found
+    title = _title(text, path)
+
+    def refused(problems: list[str], status: int) -> Response:
+        return render(request, "topic_delete_confirm.html", {
+            "title": title, "path": path, "problems": problems,
+            "base_sha256": base_sha256}, status_code=status)
+
+    try:
+        cs = topic_delete_changeset(page_path, base_sha256)
+    except ValueError:  # a base that is not a hash
+        return refused([STALE], 409)
+    return save(request, state, user, cs, commit_message("Delete topic", title),
+                "/subjects", refused)

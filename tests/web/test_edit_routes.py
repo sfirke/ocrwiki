@@ -372,3 +372,56 @@ def test_review_marks_archived_subject(web):
     p = state.db.create_proposal("Late bill", None, changeset_json=cs.model_dump_json(),
                                  status="ready")
     assert "Furnace (archived)" in web.get(f"/review/{p.id}").text
+
+
+# ------------------------------------------------------------------ topic pages
+
+
+def test_new_topic_commits_page(web):
+    assert 'href="/new/topic"' in web.get("/subjects").text
+    assert web.get("/new/topic").status_code == 200
+    r = post(web, "/new/topic", title="Filter sizes", body="Use 16x25.")
+    assert r.status_code == 303 and r.headers["location"].startswith("/topics/filter-sizes?saved=")
+    assert (web.root / "wiki/topics/filter-sizes.md").read_text() == \
+        "# Filter sizes\n\nUse 16x25."
+    assert git(web.root, "log", "-1", "--format=%s") == "New topic: Filter sizes"
+    assert "Use 16x25." in web.get("/topics/filter-sizes").text
+
+
+@pytest.mark.parametrize("title, message", [
+    ("???", "Use letters or digits in the title"),
+    ("Heating", "A topic page with that name already exists"),
+])
+def test_new_topic_bad_title_keeps_input(web, title, message):
+    before = head(web.root)
+    r = post(web, "/new/topic", title=title, body="My body text")
+    assert r.status_code == 400 and message in r.text
+    assert "My body text" in r.text and html.escape(title) in r.text
+    assert head(web.root) == before
+
+
+def test_new_topic_titled_new_does_not_shadow_route(web):
+    r = post(web, "/new/topic", title="New", body="A topic called New.")
+    assert r.status_code == 303
+    assert "A topic called New." in web.get("/topics/new").text
+    assert web.get("/new/topic").status_code == 200
+
+
+def test_delete_unlinked_topic(web):
+    post(web, "/new/topic", title="Old filters", body="x")
+    assert 'href="/delete/topic/old-filters"' in web.get("/topics/old-filters").text
+    confirm = web.get("/delete/topic/old-filters")
+    assert confirm.status_code == 200
+    r = post(web, "/delete/topic/old-filters", base_sha256=field(confirm.text, "base_sha256"))
+    assert r.status_code == 303 and r.headers["location"].startswith("/subjects?saved=")
+    assert not (web.root / "wiki/topics/old-filters.md").exists()
+    assert git(web.root, "log", "-1", "--format=%s") == "Delete topic: Old filters"
+
+
+def test_delete_linked_topic_refused_names_linker(web):
+    confirm = web.get("/delete/topic/heating")
+    before = head(web.root)
+    r = post(web, "/delete/topic/heating", base_sha256=field(confirm.text, "base_sha256"))
+    assert r.status_code == 400
+    assert "wiki/house/furnace.md links to wiki/topics/heating.md" in r.text
+    assert (web.root / HEATING).exists() and head(web.root) == before

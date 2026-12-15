@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}New topic page · ocrwiki{% endblock %}
+{% block content %}
+<h1>New topic page</h1>
+<p>A topic page is for something that spans several subjects: a project, a recurring job, a buying guide.</p>
+{% for problem in problems %}<p class="error" role="alert">{{ problem }}</p>{% endfor %}
+<form method="post" action="/new/topic" class="page-edit">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label>Title
+    <input name="title" value="{{ title }}"{% if errors.title %} aria-invalid="true"{% endif %}>
+  </label>
+  {% if errors.title %}<small class="field-error">{{ errors.title }}</small>{% endif %}
+  <label>Text
+    <textarea name="body" rows="16">{{ body }}</textarea>
+  </label>
+  <p><button type="submit">Create</button> <a href="/subjects">Cancel</a></p>
+</form>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ title }} · ocrwiki{% endblock %}
+{% block content %}
+<h1>Delete {{ title }}?</h1>
+{% for problem in problems %}<p class="error" role="alert">{{ problem }}</p>{% endfor %}
+<p>The page is removed from the wiki. Git history keeps every version of it.</p>
+<form method="post" action="/delete/topic/{{ path }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <input type="hidden" name="base_sha256" value="{{ base_sha256 }}">
+  <p><button type="submit">Delete page</button> <a href="/topics/{{ path }}">Cancel</a></p>
+</form>
+{% endblock %}
