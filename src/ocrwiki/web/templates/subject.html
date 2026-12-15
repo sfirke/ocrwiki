@@ -38,6 +38,9 @@
 <p>This subject has no page yet.</p>
 {% endif %}
 <h2>Events</h2>
+{% if rollup %}
+<p class="rollup">Here and inside: <a class="fact" href="/ledger?subject={{ subject.id }}">{% for part in rollup %}<span class="nowrap">{{ part }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</a></p>
+{% endif %}
 {% if rows %}
 {% set row_base = "/subjects/" ~ subject.id %}
 <table class="events">

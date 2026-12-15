@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import date
 
 import pytest
@@ -286,3 +287,15 @@ def test_dangling_vendor_ref_is_dropped(client_with_vendor_event):
     assert web.get("/subjects/furnace").status_code == 200
     assert "Acme Heating" not in web.get("/ledger").text
     assert "/subjects/acme" not in web.get("/subjects/furnace").text
+
+
+def test_parent_page_shows_rollup_like_its_card(client_with_data):
+    html = client_with_data.get("/subjects/house").text
+    events = html[html.index("<h2>Events</h2>"):]
+    assert 'href="/ledger?subject=house"' in events
+    plain = re.sub(r"<[^>]+>", "", events)
+    assert "2 events · last 2026-05-01 · $169.99" in plain
+
+
+def test_leaf_page_has_no_rollup(client_with_data):
+    assert "/ledger?subject=furnace" not in client_with_data.get("/subjects/furnace").text
