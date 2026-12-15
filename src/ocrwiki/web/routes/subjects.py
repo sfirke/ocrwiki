@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from ocrwiki.core.model import Subject, event_path
+from ocrwiki.core.model import Subject, event_path, subject_sha256
 from ocrwiki.core.registry import Registry
 from ocrwiki.web.deps import CurrentUser, get_state, render
 from ocrwiki.web.event_edit import event_row
@@ -77,11 +77,18 @@ def tree(subjects: list[Subject]) -> list[dict[str, Any]]:
 
 
 @router.get("/subjects", response_class=HTMLResponse)
-def subjects_list(request: Request, user: CurrentUser, q: str = "") -> Response:
+def subjects_list(request: Request, user: CurrentUser, q: str = "",
+                  archived: str = "") -> Response:
+    """Archived subjects are left out unless asked for (``?archived=1``) or searched."""
     registry = get_state(request).ctx.registry()
     q = q.strip()
+    show_archived = archived == "1"
     found = registry.find(q) if q else registry.subjects
-    context = {"roots": tree(found), "q": q}
+    if not q and not show_archived:
+        found = [s for s in found if not s.archived]
+    hidden = sum(1 for s in registry.subjects if s.archived)
+    context = {"roots": tree(found), "q": q, "show_archived": show_archived,
+               "archived_count": hidden}
     template = "_subject_tree.html" if wants_partial(request) else "subjects.html"
     return render(request, template, context)
 
@@ -123,6 +130,11 @@ def subject_context(state, subject_id: str,
         "page_path": page_path,
         "edit_url": f"/subjects/{subject_id}/edit" if text is not None else None,
         "fields": sorted(subject.fields.items()),
+        # the subject hashes an unarchive is made against
+        "unarchive_bases": [(x.id, subject_sha256(x)) for x in
+                            [subject, *(d for d in registry.descendants(subject_id)
+                                        if d.archived and d.archived_with == subject_id)]],
+        "problems": [],
     }
 
 

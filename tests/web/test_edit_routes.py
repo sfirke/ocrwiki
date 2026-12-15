@@ -286,3 +286,89 @@ def test_event_of_other_subject_404(web):
     r = post(web, f"/subjects/house/event/{e.id}", date="2026-03-01", summary="x",
              amount="", category="", base=base)
     assert r.status_code == 404
+
+
+# ------------------------------------------------------------------ archive
+
+
+def _bases(page: str) -> dict[str, str]:
+    return {f"base-{m.group(1)}": m.group(2)
+            for m in re.finditer(r'name="base-([a-z0-9-]+)" value="([0-9a-f]{64})"', page)}
+
+
+def archive(web, sid):
+    confirm = web.get(f"/subjects/{sid}/archive")
+    assert confirm.status_code == 200
+    return post(web, f"/subjects/{sid}/archive", **_bases(confirm.text))
+
+
+def unarchive(web, sid):
+    return post(web, f"/subjects/{sid}/unarchive", **_bases(web.get(f"/subjects/{sid}").text))
+
+
+def test_archive_subtree_one_commit(web):
+    confirm = web.get("/subjects/house/archive").text
+    assert "Furnace" in confirm and set(_bases(confirm)) == {"base-house", "base-furnace"}
+    before = head(web.root)
+    r = archive(web, "house")
+    assert r.status_code == 303, r.text
+    assert git(web.root, "rev-list", "--count", f"{before}..HEAD") == "1"
+    assert git(web.root, "log", "-1", "--format=%s") == "Archive: House"
+    house, furnace = _subject(web, "house"), _subject(web, "furnace")
+    assert house.archived and house.archived_with is None
+    assert furnace.archived and furnace.archived_with == "house"
+
+
+def test_archived_hidden_from_list_shown_with_toggle_and_search(web):
+    archive(web, "house")
+    page = web.get("/subjects").text
+    assert 'href="/subjects/furnace"' not in page
+    assert 'href="/subjects?archived=1"' in page and "Show archived (2)" in page
+    shown = web.get("/subjects?archived=1").text
+    assert 'href="/subjects/furnace"' in shown and "archived" in shown
+    found = web.get("/subjects?q=furn").text
+    assert 'href="/subjects/furnace"' in found and "archived" in found
+
+
+def test_archived_subject_page_banner_and_events(web):
+    archive(web, "house")
+    page = web.get("/subjects/furnace").text
+    assert "Archived" in page and 'action="/subjects/furnace/unarchive"' in page
+    assert "Tune-up" in page and "Filter swap" in page
+    assert 'href="/subjects/furnace/archive"' not in page
+
+
+def test_ledger_keeps_archived_events_and_totals(web):
+    archive(web, "house")
+    page = web.get("/ledger").text
+    assert "Total: $169.99" in page
+    assert "Furnace (archived)" in page
+
+
+def test_unarchive_child_under_archived_parent_refused(web):
+    archive(web, "house")
+    before = head(web.root)
+    r = unarchive(web, "furnace")
+    assert r.status_code == 400 and "Unarchive House first" in r.text
+    assert head(web.root) == before
+
+
+def test_unarchive_keeps_separately_archived_child(web):
+    archive(web, "furnace")
+    archive(web, "house")
+    r = unarchive(web, "house")
+    assert r.status_code == 303, r.text
+    assert git(web.root, "log", "-1", "--format=%s") == "Unarchive: House"
+    assert not _subject(web, "house").archived
+    assert _subject(web, "furnace").archived
+
+
+def test_review_marks_archived_subject(web):
+    from webutil import seed_event
+
+    archive(web, "house")
+    state = web.app.state.ocr
+    cs = Changeset(events=[seed_event(summary="Late bill")])
+    p = state.db.create_proposal("Late bill", None, changeset_json=cs.model_dump_json(),
+                                 status="ready")
+    assert "Furnace (archived)" in web.get(f"/review/{p.id}").text

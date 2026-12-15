@@ -9,4 +9,8 @@
   <noscript><button type="submit">Filter</button></noscript>
 </form>
 {% include "_subject_tree.html" %}
+<p class="page-actions">
+  {% if show_archived %}<a href="/subjects">Hide archived</a>
+  {% elif archived_count %}<a href="/subjects?archived=1">Show archived ({{ archived_count }})</a>{% endif %}
+</p>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% macro branch(nodes) %}
 <ul>
   {% for n in nodes %}
-  <li><a href="/subjects/{{ n.subject.id }}">{{ n.subject.name }}</a> <small>{{ n.subject.type }}</small>
+  <li><a href="/subjects/{{ n.subject.id }}">{{ n.subject.name }}</a> <small>{{ n.subject.type }}{% if n.subject.archived %} · archived{% endif %}</small>
     {% if n.children %}{{ branch(n.children) }}{% endif %}
   </li>
   {% endfor %}

@@ -10,6 +10,14 @@
   </ul>
 </nav>
 <h1>{{ subject.name }}</h1>
+{% for problem in problems %}<p class="error" role="alert">{{ problem }}</p>{% endfor %}
+{% if subject.archived %}
+<form method="post" action="/subjects/{{ subject.id }}/unarchive" class="archived-note">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  {% for sid, sha in unarchive_bases %}<input type="hidden" name="base-{{ sid }}" value="{{ sha }}">{% endfor %}
+  <p><strong>Archived.</strong> Its page, events and history are kept. <button type="submit">Unarchive</button></p>
+</form>
+{% endif %}
 <p><small class="fact">{{ subject.type }}{% if subject.aliases %} · also: {{ subject.aliases | join(", ") }}{% endif %}</small></p>
 {% if fields %}
 <table>
@@ -35,6 +43,6 @@
 {% else %}
 <p>No events recorded yet.</p>
 {% endif %}
-<p class="page-actions">{% if edit_url %}<a href="{{ edit_url }}">Edit page</a> · {% endif %}<a href="/subjects/{{ subject.id }}/details">Edit details</a></p>
+<p class="page-actions">{% if edit_url %}<a href="{{ edit_url }}">Edit page</a> · {% endif %}<a href="/subjects/{{ subject.id }}/details">Edit details</a>{% if not subject.archived %} · <a href="/subjects/{{ subject.id }}/archive">Archive</a>{% endif %}</p>
 {% include "_history.html" %}
 {% endblock %}

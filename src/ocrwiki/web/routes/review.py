@@ -139,7 +139,7 @@ def _source(cs: Changeset) -> dict[str, Any]:
 
 
 def _subject_names(registry: Registry, cs: Changeset) -> dict[str, str]:
-    names = {s.id: s.name for s in registry.subjects}
+    names = {s.id: s.name + (" (archived)" if s.archived else "") for s in registry.subjects}
     for ns in cs.new_subjects:
         names.setdefault(ns.subject.id, ns.subject.name)
     return names

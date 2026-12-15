@@ -110,7 +110,7 @@ def ledger(request: Request, user: CurrentUser) -> Response:
         "totals": [format_money(v, cur) for cur, v in sorted(result.totals.items())],
         "money": format_money,
         "headers": headers,
-        "subjects": registry.subjects,
+        "subjects": sorted(registry.subjects, key=lambda s: s.archived),  # active first
         "csv_url": "/ledger.csv?" + urlencode(q.params()),
     }
     template = "_ledger_table.html" if wants_partial(request) else "ledger.html"

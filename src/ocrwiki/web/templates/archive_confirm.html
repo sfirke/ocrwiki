@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Archive {{ subject.name }} · ocrwiki{% endblock %}
+{% block content %}
+<h1>Archive {{ subject.name }}?</h1>
+<p>Archiving puts it away: it leaves the subject list, and its page, events and history are kept. You can unarchive it later.</p>
+{% if taken %}
+<p>These are archived with it:</p>
+<ul>{% for d in taken %}<li>{{ d.name }}</li>{% endfor %}</ul>
+{% endif %}
+<form method="post" action="/subjects/{{ subject.id }}/archive">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  {% for sid, sha in bases %}<input type="hidden" name="base-{{ sid }}" value="{{ sha }}">{% endfor %}
+  <p><button type="submit">Archive</button> <a href="/subjects/{{ subject.id }}">Cancel</a></p>
+</form>
+{% endblock %}

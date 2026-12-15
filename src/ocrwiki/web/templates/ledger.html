@@ -6,7 +6,7 @@
   <label>Subject
     <select name="subject">
       <option value="">All</option>
-      {% for s in subjects %}<option value="{{ s.id }}"{% if s.id == q.subject %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      {% for s in subjects %}<option value="{{ s.id }}"{% if s.id == q.subject %} selected{% endif %}>{{ s.name }}{% if s.archived %} (archived){% endif %}</option>{% endfor %}
     </select>
   </label>
   <label>Kind <input name="kind" value="{{ q.kind }}"></label>

@@ -20,6 +20,7 @@ from ocrwiki.core.model import Subject, event_path, load_event, subject_sha256
 from ocrwiki.hand_edit import (
     STALE,
     EditError,
+    archive_changeset,
     commit_hand_edit,
     commit_message,
     details_changeset,
@@ -27,6 +28,7 @@ from ocrwiki.hand_edit import (
     event_removal_changeset,
     overlapping_proposals,
     page_changeset,
+    unarchive_changeset,
 )
 from ocrwiki.proposals.changeset import Changeset
 from ocrwiki.state import AppState
@@ -365,3 +367,60 @@ def event_remove(sid: str, eid: str, request: Request, user: CurrentUser,
 
     return save(request, state, user, event_removal_changeset(eid, base),
                 commit_message("Remove event", e.summary), f"/subjects/{sid}", refused)
+
+
+# ------------------------------------------------------------------ archive
+
+
+async def _posted_bases(request: Request) -> dict[str, str]:
+    form = await request.form()
+    return {k.removeprefix("base-"): str(v) for k, v in form.items() if k.startswith("base-")}
+
+
+def _refused_on_subject_page(request: Request, state: AppState, sid: str):
+    def refused(problems: list[str], status: int) -> Response:
+        context = subject_context(state, sid)
+        context["problems"] = problems
+        return render(request, "subject.html", context, status_code=status)
+    return refused
+
+
+@router.get("/subjects/{sid}/archive")
+def archive_form(sid: str, request: Request, user: CurrentUser) -> Response:
+    state = get_state(request)
+    registry = state.ctx.registry()
+    subject = registry.get(sid)
+    if subject is None:
+        return _not_found(request, "subject")
+    taken = [d for d in registry.descendants(sid) if not d.archived]
+    bases = [(x.id, subject_sha256(x)) for x in [subject, *taken]]
+    return render(request, "archive_confirm.html",
+                  {"subject": subject, "taken": taken, "bases": bases})
+
+
+@router.post("/subjects/{sid}/archive")
+async def archive_save(sid: str, request: Request, user: CurrentUser) -> Response:
+    return await _archive(sid, request, user, archive=True)
+
+
+@router.post("/subjects/{sid}/unarchive")
+async def unarchive_save(sid: str, request: Request, user: CurrentUser) -> Response:
+    return await _archive(sid, request, user, archive=False)
+
+
+async def _archive(sid: str, request: Request, user: User, *, archive: bool) -> Response:
+    state = get_state(request)
+    registry = state.ctx.registry()
+    subject = registry.get(sid)
+    if subject is None:
+        return _not_found(request, "subject")
+    bases = await _posted_bases(request)
+    refused = _refused_on_subject_page(request, state, sid)
+    build = archive_changeset if archive else unarchive_changeset
+    try:
+        cs = build(registry, sid, bases)
+    except EditError as exc:
+        return refused([exc.message], 400)
+    prefix = "Archive" if archive else "Unarchive"
+    return save(request, state, user, cs, commit_message(prefix, subject.name),
+                f"/subjects/{sid}", refused)
